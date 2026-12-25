@@ -8,6 +8,8 @@ to do yourself when updating is listed under **Before you update**.
 
 ## Unreleased
 
+## v0.9.0 (2026-12-25)
+
 ### New
 
 - **Faster uploads to slow disks:** new files can land on a small, fast disk first and move to
