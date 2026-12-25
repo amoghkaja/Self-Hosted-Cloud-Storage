@@ -1,5 +1,9 @@
+import { constants } from 'node:fs';
 import {
+  access,
+  type FileHandle,
   mkdir,
+  open,
   readdir,
   readFile,
   realpath,
@@ -29,6 +33,29 @@ export interface VolumeRuntime {
 interface Logger {
   warn(obj: unknown, msg?: string): void;
   info(obj: unknown, msg?: string): void;
+}
+
+const isWritable = (dir: string) =>
+  access(dir, constants.W_OK).then(
+    () => true,
+    () => false,
+  );
+
+/** What an admin who hasn't chosen otherwise keeps free: 5% of the disk, at most 10 GB. */
+const defaultReserve = (totalBytes: number) => Math.min(10 * GiB, Math.floor(totalBytes * 0.05));
+
+/**
+ * What always stays free on a disk. On a landing disk at least the default, whatever its setting:
+ * files pile up there while the other disks are slow or away, and it is often the one that the
+ * system and the database live on too.
+ */
+export function keptFree(
+  volume: Pick<VolumeRow, 'reserveBytes' | 'landing'>,
+  disk: { totalBytes: number },
+): number {
+  return volume.landing
+    ? Math.max(volume.reserveBytes, defaultReserve(disk.totalBytes))
+    : volume.reserveBytes;
 }
 
 /**
@@ -67,6 +94,16 @@ export class VolumeManager {
     return row.path;
   }
 
+  /** Every volume's path (the ones already known, should the database not answer). */
+  async allPaths(): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: storageVolumes.id, path: storageVolumes.path })
+      .from(storageVolumes)
+      .catch(() => []);
+    for (const r of rows) this.paths.set(r.id, r.path);
+    return [...this.paths.values()];
+  }
+
   async blobFile(blob: { id: string; volumeId: string }): Promise<string> {
     return this.blobPath(await this.pathOf(blob.volumeId), blob.id);
   }
@@ -79,6 +116,50 @@ export class VolumeManager {
     const volumePath = await this.pathOf(blob.volumeId);
     await this.assertOnline({ id: blob.volumeId, path: volumePath });
     return this.blobPath(volumePath, blob.id);
+  }
+
+  /** The volume a blob is on now, or null when it has been deleted. */
+  async currentVolume(blobId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ volumeId: blobs.volumeId })
+      .from(blobs)
+      .where(eq(blobs.id, blobId));
+    return row?.volumeId ?? null;
+  }
+
+  /**
+   * Whether a blob has moved to another disk since `blob` was read. A background job that fails
+   * on a file asks this before recording the file as one it can't read: its tools open the file
+   * by path, some more than once, and it may just not have been there any more.
+   */
+  async movedSince(blob: { id: string; volumeId: string }): Promise<boolean> {
+    const now = await this.currentVolume(blob.id);
+    return now !== null && now !== blob.volumeId;
+  }
+
+  /**
+   * Runs `use` on the blob's file, and again at its new place when it moved to another disk after
+   * `blob` was read (a zip opens its last file long after it was listed).
+   */
+  async withBlobFile<T>(
+    blob: { id: string; volumeId: string },
+    use: (file: string) => Promise<T>,
+  ): Promise<T> {
+    let { volumeId } = blob;
+    for (;;) {
+      try {
+        return await use(await this.blobFile({ id: blob.id, volumeId }));
+      } catch (err) {
+        const now = await this.currentVolume(blob.id);
+        if (now === null || now === volumeId) throw err;
+        volumeId = now;
+      }
+    }
+  }
+
+  /** Opens a stored file for reading. Once open, it can be read to the end wherever it moves. */
+  openBlob(blob: { id: string; volumeId: string }): Promise<FileHandle> {
+    return this.withBlobFile(blob, (file) => open(file, 'r'));
   }
 
   /** Health + capacity of one volume, cached for a few seconds (statfs on every request is wasteful). */
@@ -147,8 +228,8 @@ export class VolumeManager {
     const dir = path.join(this.volumesRoot, 'disk1');
     await mkdir(dir, { recursive: true });
     const fs = await statfs(dir);
-    const reserve = Math.min(10 * GiB, Math.floor(fs.blocks * fs.bsize * 0.05));
-    await this.register({ name: 'disk1', path: dir, reserveBytes: reserve });
+    const reserveBytes = defaultReserve(fs.blocks * fs.bsize);
+    await this.register({ name: 'disk1', path: dir, reserveBytes });
     this.log.info({ path: dir }, 'Created default storage volume');
   }
 
@@ -257,14 +338,18 @@ export class VolumeManager {
   }
 
   /**
-   * Picks the active, online volume with the most usable space for `size` bytes, accounting for
-   * the per-volume reserve, optional capacity limit and uploads already in flight.
+   * Picks the active, online volume for `size` more bytes, accounting for the per-volume reserve,
+   * optional capacity limit and uploads already in flight: a landing disk with room, otherwise
+   * the volume with the most usable space. A file being moved off `movingFrom` never goes to a
+   * landing disk, which would only have to move it again.
    * Call inside the reservation transaction so concurrent uploads see each other's sessions.
    */
-  async pickVolume(exec: Executor, size: number, excludeId?: string): Promise<VolumeRow> {
+  async pickVolume(exec: Executor, size: number, movingFrom?: string): Promise<VolumeRow> {
     const active = (
       await exec.select().from(storageVolumes).where(eq(storageVolumes.status, 'active'))
-    ).filter((v) => v.id !== excludeId);
+    )
+      .filter((v) => !movingFrom || (v.id !== movingFrom && !v.landing))
+      .sort((a, b) => Number(b.landing) - Number(a.landing));
     if (active.length === 0) {
       throw new AppError(507, ErrorCode.STORAGE_FULL, 'No storage volume is accepting new files');
     }
@@ -289,11 +374,16 @@ export class VolumeManager {
     let best: { volume: VolumeRow; avail: number } | null = null;
     let anyOnline = false;
     for (const volume of active) {
-      const rt = await this.status(volume);
+      if (best?.volume.landing && !volume.landing) break; // no need to wait for the slow disks
+      // Asked afresh for a landing disk: it's small enough to fill up within the cached time, and
+      // there is somewhere else to go when it's gone.
+      const rt = await this.status(volume, volume.landing);
       if (!rt.online || !rt.disk) continue;
       anyOnline = true;
+      // A worn-out memory card turns read-only while everything on it still reads fine.
+      if (volume.landing && !(await isWritable(volume.path))) continue;
       const inflight = pending.get(volume.id) ?? 0;
-      let avail = rt.disk.freeBytes - volume.reserveBytes - inflight;
+      let avail = rt.disk.freeBytes - keptFree(volume, rt.disk) - inflight;
       if (volume.capacityLimitBytes != null) {
         const stored = used.get(volume.id)?.bytes ?? 0;
         avail = Math.min(avail, volume.capacityLimitBytes - stored - inflight);

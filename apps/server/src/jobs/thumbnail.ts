@@ -186,6 +186,7 @@ export async function generateThumbnail(ctx: AppContext, blobId: string): Promis
     // Deleted while drawing (its clean-up found nothing yet): don't leave the thumbnails behind.
     if (!still) await Promise.all([big, small].map((f) => rm(f, { force: true })));
   } catch (err) {
+    if (await ctx.volumes.movedSince(row.blob)) throw err; // retried at its new place
     if (err instanceof ToolMissing) {
       ctx.log.warn({ tool: err.message, blobId }, 'thumbnail tool not installed');
       await setStatus('unsupported');

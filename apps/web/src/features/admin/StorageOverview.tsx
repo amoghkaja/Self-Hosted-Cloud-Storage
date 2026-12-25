@@ -81,7 +81,17 @@ export function DiskBreakdown({ d }: { d: AdminOverview }) {
     0,
   );
   const other = Math.max(0, t.diskTotalBytes - t.diskFreeBytes - familyFiles);
-  const outside = Math.max(0, t.diskFreeBytes - t.reserveBytes - t.usableFreeBytes);
+  const notCounted = Math.max(0, t.diskFreeBytes - t.reserveBytes - t.usableFreeBytes);
+  // The landing disk's free space, and what its files will take up on the others. With no other
+  // disk to move to, it counts as free for family files like any disk.
+  const online = d.volumes.filter((v) => v.online && v.status !== 'retired');
+  const landing = online.some((v) => v.status === 'active' && !v.landing)
+    ? Math.min(
+        notCounted,
+        online.reduce((s, v) => s + (v.landing ? (v.usable?.totalBytes ?? 0) : 0), 0),
+      )
+    : 0;
+  const outside = notCounted - landing;
   const limited = d.volumes.some((v) => v.capacityLimitBytes !== null);
   return (
     <StackedBar
@@ -109,6 +119,17 @@ export function DiskBreakdown({ d }: { d: AdminOverview }) {
           fill: HATCH,
           note: 'Set per disk under Storage → Limits.',
         },
+        ...(landing > 0
+          ? [
+              {
+                key: 'landing',
+                label: 'Kept for new files to land on',
+                bytes: landing,
+                fill: 'var(--accent-soft)',
+                note: 'They only wait there before moving to the other disks.',
+              },
+            ]
+          : []),
         ...(outside > 0
           ? [
               {

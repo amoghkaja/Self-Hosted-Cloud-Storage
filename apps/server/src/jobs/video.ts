@@ -95,6 +95,7 @@ export async function makeVideoStream(ctx: AppContext, blobId: string): Promise<
   try {
     info = await probe(src);
   } catch (err) {
+    if (await ctx.volumes.movedSince(blob)) throw err; // retried at its new place
     ctx.log.warn({ err, blobId }, 'could not read video');
     await setStatus('failed');
     return;
@@ -162,6 +163,7 @@ export async function makeVideoStream(ctx: AppContext, blobId: string): Promise<
     // Deleted while converting: don't leave the copy behind.
     if (!still) await rm(out, { force: true });
   } catch (err) {
+    if (await ctx.volumes.movedSince(blob)) throw err;
     ctx.log.warn({ err, blobId }, 'video streaming copy failed');
     await setStatus('failed');
   } finally {

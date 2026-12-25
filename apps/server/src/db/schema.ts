@@ -172,6 +172,8 @@ export const storageVolumes = pgTable(
     status: volumeStatus('status').notNull().default('active'),
     capacityLimitBytes: bytes('capacity_limit_bytes'),
     reserveBytes: bytes('reserve_bytes').notNull().default(0),
+    /** New files are put here first, then moved to the other disks in the background. */
+    landing: boolean('landing').notNull().default(false),
     statusMessage: text('status_message'),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
@@ -186,6 +188,8 @@ export const blobs = pgTable(
     volumeId: uuid('volume_id')
       .notNull()
       .references(() => storageVolumes.id),
+    /** Moved off this volume, and the copy there isn't deleted yet (see removeOldCopy). */
+    movedFrom: uuid('moved_from').references(() => storageVolumes.id),
     size: bytes('size').notNull(),
     sha256: text('sha256'),
     thumbStatus: thumbStatus('thumb_status').notNull().default('none'),
@@ -217,6 +221,7 @@ export const blobs = pgTable(
   },
   (t) => [
     index('blobs_volume_idx').on(t.volumeId),
+    index('blobs_moved_from_idx').on(t.movedFrom).where(sql`${t.movedFrom} IS NOT NULL`),
     // The hourly sweep and the admin page look only at what still waits or was caught.
     index('blobs_scan_idx').on(t.scanStatus).where(sql`${t.scanStatus} IN ('pending', 'infected')`),
   ],

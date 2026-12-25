@@ -8,11 +8,24 @@ to do yourself when updating is listed under **Before you update**.
 
 ## Unreleased
 
+### New
+
+- **Faster uploads to slow disks:** new files can land on a small, fast disk first and move to
+  your big, slow one by themselves in the background, so uploads finish sooner. Turn it on in
+  **Admin → Storage → Limits** on the small disk; its card shows how much is waiting to move. Files
+  work as usual wherever they are, and the small disk always keeps at least 5% free (at most
+  10 GB). Until a file has moved, its only copy is on the small disk: see
+  [docs/storage-and-disks.md](docs/storage-and-disks.md#a-small-fast-disk-in-front-of-a-slow-one).
+
 ### Improved
 
 - **Files open with one click** on a computer, as they already did on phones, instead of being
   selected. To select files in a folder, use the round tick that appears when you point at one, or
   Ctrl-click or Shift-click; while anything is selected, clicks add or remove files.
+- **Disks:** moving files to another disk now waits until each copy is safely written, its name
+  included, before deleting the original, so a power cut at the wrong moment can't lose one. A
+  move that was cut off no longer leaves a second copy taking up space, and a slow disk no longer
+  holds up other people while a file moves.
 
 ## v0.8.1 (2026-10-16)
 

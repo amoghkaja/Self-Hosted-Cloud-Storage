@@ -1,7 +1,10 @@
+import { mkdir } from 'node:fs/promises';
 import { createServer, type Server } from 'node:net';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { auditLog, blobs, nodes } from '../src/db/schema';
+import { moveLanded } from '../src/jobs/maintenance';
 import { queuePendingScans, scanBlob } from '../src/jobs/scan';
 import { clamdVersion, scanFile } from '../src/lib/clamav';
 import { addMember, Client, createTestEnv, setupAdmin, type TestEnv, uploadFile } from './helpers';
@@ -251,5 +254,26 @@ describe('virus scanning', () => {
     } finally {
       await down.close();
     }
+  });
+
+  it('checks a file that moves to another disk just before it is opened', async () => {
+    const vm = env.ctx.volumes;
+    const dir = path.join(env.ctx.config.volumesRoot, 'other');
+    await mkdir(dir);
+    const other = (await admin.post('/admin/volumes', { name: 'other', path: dir })).body;
+    await admin.patch(`/admin/volumes/${other.id}`, { landing: true });
+    const node = (await uploadFile(admin, root, 'moving.txt', Buffer.from(EICAR))).final!.body.node;
+    const id = await blobOf(node.id);
+    const { blobFile } = vm;
+    vm.blobFile = async (blob) => {
+      const file = await blobFile.call(vm, blob);
+      vm.blobFile = blobFile;
+      await moveLanded(env.ctx);
+      return file;
+    };
+    await scanBlob(env.ctx, id);
+    const [blob] = await env.ctx.db.select().from(blobs).where(eq(blobs.id, id));
+    expect(blob!.volumeId).not.toBe(other.id);
+    expect(blob!.scanStatus).toBe('infected');
   });
 });

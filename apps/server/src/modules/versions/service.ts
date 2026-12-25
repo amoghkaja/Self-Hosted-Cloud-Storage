@@ -10,7 +10,6 @@ import { deleteBlobFiles, deleteUnusedBlobs, QUOTA_LOCK } from '../files/tree';
 
 export interface StoredBlob {
   id: string;
-  volumeId: string;
 }
 
 /**

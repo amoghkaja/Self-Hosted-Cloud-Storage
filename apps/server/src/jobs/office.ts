@@ -81,6 +81,7 @@ export async function makeOfficePreview(ctx: AppContext, blobId: string): Promis
     await ctx.jobs.send('thumbnail', { blobId }).catch(() => {});
     await ctx.jobs.send('extract-text', { blobId }).catch(() => {});
   } catch (err) {
+    if (await ctx.volumes.movedSince(row.blob)) throw err; // retried at its new place
     const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
     ctx.log.warn(
       { err: missing ? undefined : err, blobId },

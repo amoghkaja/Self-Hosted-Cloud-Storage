@@ -18,6 +18,8 @@ export const Volume = z.object({
   online: z.boolean(),
   capacityLimitBytes: Bytes.nullable(),
   reserveBytes: Bytes,
+  /** New files land here first and move to the other disks in the background. */
+  landing: z.boolean(),
   usedByAppBytes: Bytes,
   blobCount: z.number().int(),
   disk: DiskStats.nullable(),
@@ -201,6 +203,7 @@ export const UpdateVolumeBody = z
     status: z.enum(['active', 'readonly']).optional(),
     capacityLimitBytes: Bytes.max(MAX_BYTES).nullable().optional(),
     reserveBytes: Bytes.max(MAX_BYTES).optional(),
+    landing: z.boolean().optional(),
   })
   .refine((b) => Object.keys(b).length > 0, 'Nothing to update');
 

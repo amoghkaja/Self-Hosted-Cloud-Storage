@@ -106,6 +106,7 @@ export async function readMediaInfo(ctx: AppContext, blobId: string): Promise<vo
     if (mime.startsWith('video/')) info = await videoInfo(file);
     else if (mime.startsWith('image/') && mime !== 'image/svg+xml') info = await photoInfo(file);
   } catch (err) {
+    if (await ctx.volumes.movedSince(row.blob)) throw err; // retried at its new place
     // Not worth retrying: the same bytes fail the same way. The photo sorts by upload time.
     ctx.log.warn({ err, blobId }, 'could not read photo date and place');
     infoStatus = 'failed';

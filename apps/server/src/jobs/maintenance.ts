@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { ErrorCode } from '@familycloud/shared/all';
-import { and, eq, inArray, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../context';
 import {
   auditLog,
+  type BlobRow,
   blobs,
   invites,
   nodes,
@@ -16,6 +16,7 @@ import {
   sessions,
   storageVolumes,
   uploadSessions,
+  type VolumeRow,
 } from '../db/schema';
 import { audit } from '../lib/audit';
 import { DAY_MS } from '../lib/time';
@@ -36,7 +37,7 @@ export async function sha256File(file: string): Promise<string> {
 export async function hashBlob(ctx: AppContext, blobId: string): Promise<void> {
   const [blob] = await ctx.db.select().from(blobs).where(eq(blobs.id, blobId));
   if (!blob || blob.sha256) return;
-  const digest = await sha256File(await ctx.volumes.blobFile(blob));
+  const digest = await ctx.volumes.withBlobFile(blob, sha256File);
   await ctx.db.update(blobs).set({ sha256: digest }).where(eq(blobs.id, blobId));
 }
 
@@ -245,14 +246,14 @@ export async function drainVolume(ctx: AppContext, volumeId: string): Promise<vo
 
     for (const blob of batch) {
       try {
-        await moveBlob(ctx, blob, vol.path);
+        await moveBlob(ctx, blob, vol);
         moved++;
       } catch (err) {
         const { code, status } = err as { code?: string; status?: number };
         // Nothing to move to right now: stop and let the job retry, rather than marking every
         // remaining file as unmovable.
         if (code === ErrorCode.VOLUME_OFFLINE) {
-          await setMessage(`Paused after ${moved} files: the other volumes are offline.`);
+          await setMessage(`Paused after ${moved} files: this volume or the others are offline.`);
           throw err;
         }
         if (code === ErrorCode.STORAGE_FULL || status === 507) {
@@ -267,65 +268,295 @@ export async function drainVolume(ctx: AppContext, volumeId: string): Promise<vo
   }
 }
 
-async function moveBlob(ctx: AppContext, blob: typeof blobs.$inferSelect, fromPath: string) {
-  const target = await ctx.volumes.pickVolume(ctx.db, blob.size, blob.volumeId);
-  const src = ctx.volumes.blobPath(fromPath, blob.id);
-  const dst = ctx.volumes.blobPath(target.path, blob.id);
-  // Unique per attempt: two drain runs moving the same blob must never write one file.
-  const tmp = path.join(target.path, 'tmp', `migrate-${blob.id}-${randomUUID()}`);
-  await ctx.volumes.assertOnline(target);
-  await mkdir(path.dirname(tmp), { recursive: true });
+/** The file itself can't be moved now, whichever disk it goes to. */
+class UnreadableFile extends Error {}
+/** The other disk didn't take the file. */
+class NotWritten extends Error {}
 
-  const hash = createHash('sha256');
-  const tap = new Transform({
-    transform(chunk: Buffer, _e, cb) {
-      hash.update(chunk);
-      cb(null, chunk);
-    },
-  });
-  let srcHash: string;
+/** Has the disk write out a file's bytes, or a directory's names, before going on. */
+async function flush(target: string): Promise<void> {
+  const fh = await open(target, 'r');
   try {
-    await pipeline(createReadStream(src), tap, createWriteStream(tmp));
-    srcHash = hash.digest('hex');
-    const fh = await open(tmp, 'r+');
-    await fh.datasync();
+    await fh.sync();
+  } finally {
     await fh.close();
-    if ((await sha256File(tmp)) !== srcHash) throw new Error('copy verification failed');
-  } catch (err) {
-    // Unreadable source or bad copy: don't leave a partial copy on the target disk.
-    await unlink(tmp).catch(() => {});
-    throw err;
   }
-  if (blob.sha256 && blob.sha256 !== srcHash) {
-    ctx.log.error(
-      { blobId: blob.id },
-      'source checksum mismatch: file was corrupted on disk before the move',
-    );
-    await audit(ctx.db, {
-      actorId: null,
-      action: 'blob.checksum_mismatch',
-      targetType: 'blob',
-      targetId: blob.id,
+}
+
+/** The files that are being moved, or tidied up after, right now. */
+const moving = new Map<string, Promise<void>>();
+/**
+ * Runs `run` while no other run moves this file or tidies up after moving it. Files are only moved
+ * by the one worker process, so this needs no lock in the database: that would keep a transaction
+ * open for as long as a slow disk takes, and would be gone if the database restarted meanwhile.
+ */
+async function whileMoving(blobId: string, run: () => Promise<void>): Promise<void> {
+  while (moving.has(blobId)) await moving.get(blobId);
+  let done = () => {};
+  moving.set(blobId, new Promise((resolve) => (done = resolve)));
+  try {
+    await run();
+  } finally {
+    moving.delete(blobId);
+    done();
+  }
+}
+
+const cannotRead = (cause: unknown): never => {
+  throw new UnreadableFile('could not read the file', { cause });
+};
+
+/**
+ * Moves one file to another disk: copies it, checks the copy, puts it in place and has all that
+ * written out, then points the blob at it. Only after that does the old copy go. No row is locked
+ * while a disk works: deleting a file waits for its row, and every upload for the deletion.
+ */
+async function moveBlob(ctx: AppContext, blob: BlobRow, from: VolumeRow): Promise<void> {
+  let target: VolumeRow | undefined;
+  try {
+    await whileMoving(blob.id, async () => {
+      if ((await ctx.volumes.currentVolume(blob.id)) !== blob.volumeId) return;
+      await ctx.volumes.assertOnline(from);
+      const src = ctx.volumes.blobPath(from.path, blob.id);
+      if ((await isMissing(src)) && (await findMoved(ctx, blob))) return;
+      const to = await ctx.volumes.pickVolume(ctx.db, blob.size, blob.volumeId);
+      // Just uploaded and not checksummed yet: read it once on its own, so what is copied can be
+      // checked against something.
+      const firstHash = blob.sha256 ?? (await sha256File(src).catch(cannotRead));
+      await ctx.volumes.assertOnline(to);
+      target = to;
+      const copy = await copyFile(ctx, blob, src, target);
+      // Had the disk been unplugged meanwhile, all that would have gone to the empty folder it was
+      // mounted on.
+      await ctx.volumes.assertOnline(target);
+      const placed = await stat(ctx.volumes.blobPath(target.path, blob.id)).catch(() => null);
+      if (placed?.size !== copy.size) throw new NotWritten('the copy is gone');
+      await recordMove(ctx, blob, from, target, { ...copy, firstHash });
     });
+  } catch (err) {
+    // Deleted while it was being copied: nothing went wrong.
+    if ((await ctx.volumes.currentVolume(blob.id)) === blob.volumeId) {
+      if (target) await removeOtherCopies(ctx, blob.id, target).catch(() => {});
+      throw err;
+    }
   }
-  await mkdir(path.dirname(dst), { recursive: true });
-  await rename(tmp, dst);
-  const flipped = await ctx.db
-    .update(blobs)
-    .set({ volumeId: target.id, sha256: blob.sha256 ?? srcHash })
-    .where(and(eq(blobs.id, blob.id), eq(blobs.volumeId, blob.volumeId)))
-    .returning({ id: blobs.id });
-  if (flipped.length === 0) {
-    // Deleted meanwhile, or already moved by another drain run: keep the copy only if the blob
-    // now lives at exactly this path.
-    const [now] = await ctx.db
-      .select({ volumeId: blobs.volumeId })
+  // Should this fail, the hourly recovery tries again.
+  if (target) await removeOtherCopies(ctx, blob.id, target).catch(() => {});
+}
+
+/** Points the blob at its checked copy on `target`, unless things have changed meanwhile. */
+async function recordMove(
+  ctx: AppContext,
+  blob: BlobRow,
+  from: VolumeRow,
+  target: VolumeRow,
+  copy: { size: number; sha256: string; firstHash: string },
+): Promise<void> {
+  await ctx.db.transaction(async (tx) => {
+    const [to] = await tx
+      .select({ status: storageVolumes.status, landing: storageVolumes.landing })
+      .from(storageVolumes)
+      .where(eq(storageVolumes.id, target.id))
+      .for('share');
+    // Paused, or being emptied (even retired) since it was picked: no file may end up there any
+    // more. The next round picks another disk.
+    if (to?.status !== 'active' || to.landing) return;
+    const [now] = await tx
+      .select({ volumeId: blobs.volumeId, sha256: blobs.sha256 })
       .from(blobs)
       .where(eq(blobs.id, blob.id));
-    if (now?.volumeId !== target.id) await unlink(dst).catch(() => {});
-    return;
+    if (now?.volumeId !== blob.volumeId) return; // deleted meanwhile
+    const sha256 = now.sha256 ?? copy.firstHash;
+    if (copy.size !== blob.size || copy.sha256 !== sha256) {
+      // It stays: the disk may have misread it just this once. From a disk being given up it goes
+      // along as it is, since nothing better will come.
+      if (from.status !== 'draining') throw new UnreadableFile('source checksum mismatch');
+      ctx.log.error(
+        { blobId: blob.id },
+        'source checksum mismatch: file was corrupted on disk before the move',
+      );
+      await audit(tx, {
+        actorId: null,
+        action: 'blob.checksum_mismatch',
+        targetType: 'blob',
+        targetId: blob.id,
+      });
+    }
+    await tx
+      .update(blobs)
+      .set({ volumeId: target.id, movedFrom: blob.volumeId, sha256 })
+      .where(and(eq(blobs.id, blob.id), eq(blobs.volumeId, blob.volumeId)));
+  });
+}
+
+/** Puts a checked copy of the file in its place on `target`, where nothing points at it yet. */
+async function copyFile(ctx: AppContext, blob: BlobRow, src: string, target: VolumeRow) {
+  const dst = ctx.volumes.blobPath(target.path, blob.id);
+  const tmp = path.join(target.path, 'tmp', `migrate-${blob.id}-${randomUUID()}`);
+  const hash = createHash('sha256');
+  let size = 0;
+  async function* read() {
+    try {
+      for await (const chunk of createReadStream(src)) {
+        hash.update(chunk);
+        size += chunk.length;
+        yield chunk;
+      }
+    } catch (err) {
+      cannotRead(err);
+    }
   }
-  await unlink(src).catch(() => {});
+  try {
+    await mkdir(path.dirname(tmp), { recursive: true });
+    await pipeline(read, createWriteStream(tmp));
+    const sha256 = hash.digest('hex');
+    await flush(tmp);
+    if ((await sha256File(tmp)) !== sha256) throw new Error('copy verification failed');
+    await mkdir(path.dirname(dst), { recursive: true });
+    await rename(tmp, dst);
+    // The new name too, and those of folders just made for it, or a power cut could take it.
+    for (let dir = path.dirname(dst); dir.length > target.path.length; dir = path.dirname(dir)) {
+      await flush(dir).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'EINVAL') throw err; // a filesystem that has no such thing
+      });
+    }
+    return { size, sha256 };
+  } catch (err) {
+    if (err instanceof UnreadableFile || (err as { code?: string }).code === 'ENOSPC') throw err;
+    throw new NotWritten('could not write the copy', { cause: err });
+  } finally {
+    // Unless it was put in place, don't leave a (partial) copy on the target disk.
+    await unlink(tmp).catch(() => {});
+  }
+}
+
+/**
+ * Deletes the copies a move left on other disks than the file's own: the one it came from, and
+ * the one just made on `copiedTo` if the file didn't move there after all. The blob's row names
+ * the first until it's gone, so a crash in between, or a disk that was just unplugged, doesn't
+ * leave it taking up space for good.
+ */
+async function removeOtherCopies(
+  ctx: AppContext,
+  blobId: string,
+  copiedTo?: VolumeRow,
+): Promise<void> {
+  await whileMoving(blobId, async () => {
+    const [blob] = await ctx.db.select().from(blobs).where(eq(blobs.id, blobId));
+    const volumes = await ctx.db.select().from(storageVolumes);
+    const on = (id: string) => volumes.find((v) => v.id === id)!;
+    const fileOn = (v: VolumeRow) => ctx.volumes.blobPath(v.path, blobId);
+    if (blob) {
+      // Never the last copy: this throws while the file isn't where it should be by now.
+      await ctx.volumes.assertOnline(on(blob.volumeId));
+      await stat(fileOn(on(blob.volumeId)));
+    }
+    if (copiedTo && copiedTo.id !== blob?.volumeId) await rm(fileOn(copiedTo), { force: true });
+    if (!blob?.movedFrom) return;
+    const old = on(blob.movedFrom);
+    if (!(await ctx.volumes.status(old, true)).online) return;
+    await rm(fileOn(old), { force: true });
+    await ctx.db.update(blobs).set({ movedFrom: null }).where(eq(blobs.id, blobId));
+  });
+}
+
+/** Whether the file isn't there, as opposed to a disk that has trouble reading it. */
+const isMissing = (file: string) =>
+  stat(file).then(
+    () => false,
+    (err: NodeJS.ErrnoException) => err.code === 'ENOENT' || err.code === 'ENOTDIR',
+  );
+
+/**
+ * Looks on the other disks for a file that isn't on the one its row names. That row comes from a
+ * database backup that was restored: the file has moved since. (A blob's place only ever holds a
+ * whole file, see copyFile.)
+ */
+async function findMoved(ctx: AppContext, blob: BlobRow): Promise<boolean> {
+  const others = await ctx.db
+    .select()
+    .from(storageVolumes)
+    .where(ne(storageVolumes.id, blob.volumeId));
+  for (const v of others) {
+    const file = ctx.volumes.blobPath(v.path, blob.id);
+    const st = await stat(file).catch(() => null);
+    if (st?.size !== blob.size) continue;
+    if (blob.sha256 && (await sha256File(file).catch(() => null)) !== blob.sha256) continue;
+    await ctx.db
+      .update(blobs)
+      .set({ volumeId: v.id, movedFrom: null })
+      .where(and(eq(blobs.id, blob.id), eq(blobs.volumeId, blob.volumeId)));
+    return true;
+  }
+  return false;
+}
+
+/** One run of moveLanded at a time: a slow disk gets its files one by one. */
+let emptying = false;
+const SET_ASIDE_MS = 30 * 60_000;
+/** Files that couldn't be moved off a landing disk, and when to try again (not on every upload). */
+const setAside = new Map<string, number>();
+/** This many files in a row that the other disk didn't take: it's the disk, not the files. */
+const GIVE_UP_AFTER = 3;
+
+/**
+ * Moves the files on landing disks to the others. Whatever can't move now, because the others are
+ * offline or full, stays where it is and still works; the next upload or the hourly recovery
+ * tries again.
+ */
+export async function moveLanded(ctx: AppContext): Promise<void> {
+  if (emptying) return;
+  emptying = true;
+  try {
+    const landing = await ctx.db
+      .select({ id: storageVolumes.id })
+      .from(storageVolumes)
+      .where(eq(storageVolumes.landing, true));
+    for (const v of landing) await emptyLanding(ctx, v.id);
+  } finally {
+    emptying = false;
+  }
+}
+
+async function emptyLanding(ctx: AppContext, volumeId: string): Promise<void> {
+  let smallerThan: number | null = null;
+  let notWritten = 0;
+  for (;;) {
+    for (const [id, until] of setAside) if (until <= Date.now()) setAside.delete(id);
+    // The disk is read again with every file: the switch may be off by now, or a drain on.
+    const [next] = await ctx.db
+      .select({ blob: blobs, volume: storageVolumes })
+      .from(blobs)
+      .innerJoin(storageVolumes, eq(storageVolumes.id, blobs.volumeId))
+      .where(
+        and(
+          eq(blobs.volumeId, volumeId),
+          eq(storageVolumes.landing, true),
+          inArray(storageVolumes.status, ['active', 'readonly']),
+          setAside.size ? notInArray(blobs.id, [...setAside.keys()]) : undefined,
+          smallerThan === null ? undefined : lt(blobs.size, smallerThan),
+        ),
+      )
+      .limit(1);
+    if (!next) return;
+    try {
+      await moveBlob(ctx, next.blob, next.volume);
+      notWritten = 0;
+    } catch (err) {
+      const { code } = err as { code?: string };
+      if (code === ErrorCode.VOLUME_OFFLINE) return;
+      if (code === ErrorCode.STORAGE_FULL || code === 'ENOSPC') {
+        smallerThan = next.blob.size; // a smaller one may still fit
+      } else if (err instanceof UnreadableFile || err instanceof NotWritten) {
+        // Out of the way for now, or it would hold up all the others.
+        ctx.log.error({ err, blobId: next.blob.id, volumeId }, 'cannot move a file off its disk');
+        setAside.set(next.blob.id, Date.now() + SET_ASIDE_MS);
+        if (err instanceof NotWritten && ++notWritten === GIVE_UP_AFTER) throw err;
+      } else {
+        throw err;
+      }
+    }
+  }
 }
 
 /**
@@ -406,4 +637,11 @@ export async function recoverPendingWork(ctx: AppContext): Promise<void> {
     .from(storageVolumes)
     .where(eq(storageVolumes.status, 'draining'));
   for (const v of draining) await ctx.jobs.send('drain-volume', { volumeId: v.id });
+  const landing = await ctx.db
+    .select({ id: storageVolumes.id })
+    .from(storageVolumes)
+    .where(eq(storageVolumes.landing, true));
+  if (landing.length > 0) await ctx.jobs.send('move-landed', {});
+  const moved = await ctx.db.select({ id: blobs.id }).from(blobs).where(isNotNull(blobs.movedFrom));
+  for (const b of moved) await removeOtherCopies(ctx, b.id).catch(() => {});
 }

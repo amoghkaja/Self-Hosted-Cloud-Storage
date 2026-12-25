@@ -888,6 +888,7 @@ export function useAdminMutations() {
         status?: 'active' | 'readonly';
         capacityLimitBytes?: number | null;
         reserveBytes?: number;
+        landing?: boolean;
       }) => api<Volume>(`/admin/volumes/${id}`, { method: 'PATCH', json: body }),
       onSuccess: refresh,
     }),

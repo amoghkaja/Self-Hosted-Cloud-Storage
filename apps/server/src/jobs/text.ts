@@ -92,6 +92,7 @@ export async function extractText(ctx: AppContext, blobId: string): Promise<void
   try {
     content = source === 'plain' ? await plainText(file) : await pdfText(file);
   } catch (err) {
+    if (await ctx.volumes.movedSince(row.blob)) throw err; // retried at its new place
     // Not worth retrying: a damaged or password-protected PDF fails the same way every time.
     ctx.log.warn({ err, blobId }, 'could not read the words in a document');
     return void (await setStatus('failed'));

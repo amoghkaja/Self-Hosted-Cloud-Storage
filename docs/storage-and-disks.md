@@ -37,7 +37,7 @@ Each disk folder contains a small `.familycloud-volume` marker file. If a disk i
 
 3. **Register it:** Admin → Storage → **Add disk** → choose it → **Add disk**. No restart is needed; the running app sees newly mounted disks immediately.
 
-From then on, each new upload goes to the disk with the most usable free space. Existing files stay where they are.
+From then on, each new upload goes to the disk with the most usable free space (or to [the one new files land on](#a-small-fast-disk-in-front-of-a-slow-one), if you choose one). Existing files stay where they are.
 
 If the admin screen says a disk is "on the same disk as disk1", the folder isn't actually a separate disk. You probably created the folder without mounting the drive, so it adds no space.
 
@@ -46,8 +46,26 @@ If the admin screen says a disk is "on the same disk as disk1", the folder isn't
 Admin → Storage → **Limits** on a disk:
 
 - **Maximum family files on this disk:** useful when the disk is shared with other things.
-- **Always keep free:** a reserve left untouched (default: 5% of the disk, at most 10 GB).
+- **Always keep free:** a reserve left untouched. The first disk starts with 5% of its size, at most 10 GB; one you add starts with nothing. A disk that new files land on always keeps at least that 5% free.
+- **New files land here first:** see below.
 - **Pause new files:** read-only mode. Files stay readable; new uploads go elsewhere.
+
+### A small fast disk in front of a slow one
+
+Some big disks (many USB hard drives, for example) write slowly when a lot arrives at once. If the computer also has a small, fast disk, such as an SSD or the memory card it runs from, new files can land there and move on by themselves: Admin → Storage → **Limits** on the small disk → **New files land here first**.
+
+- Uploads finish at the speed of the small disk. A background job then moves each file to the other disks, one at a time, checking every copy before it deletes the original. Files already on the disk when you turn this on move too.
+- Files work the same wherever they are, also while they move. The disk's card shows how much is **waiting to move**.
+- A file that doesn't fit on the small disk goes straight to the others, as does everything while it's full, paused or offline.
+- When the other disks are offline or full, files stay on the small disk and still work. They move with the next upload once there's room, or within the hour.
+- Its space isn't counted as room for the family, since files only pass through.
+- Turning it off stops the moving. Files stay where they are, and the disk is an ordinary one again.
+
+The small disk always keeps at least 5% of its size free (at most 10 GB), so that a big batch of uploads can't fill it up. If the system or the database lives there too, set **Always keep free** higher, to leave them room to grow.
+
+> **Until a file has moved, its only copy is on the small disk.** If that disk fails in the meantime, the file is lost, and memory cards wear out sooner than other disks. Usually that's a matter of minutes, but a big batch can wait for hours, and files wait for as long as the other disks are offline or full. [Backups](backup-restore.md) cover what was there when they ran, and can miss a file that moved from one disk to the other just then; the next one has it. Keep the originals on your phone until the card shows nothing waiting.
+
+With no other active disk, there's nowhere to move to: files simply stay, and Admin → Overview says so. Files are never moved *to* a landing disk, so to empty and retire a disk you need another ordinary one.
 
 ## Moving everything to another disk, or retiring one
 

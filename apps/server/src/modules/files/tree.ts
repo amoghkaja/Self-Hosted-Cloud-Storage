@@ -515,28 +515,33 @@ async function lockBlobs(tx: Executor, ids: string[]): Promise<void> {
  * Deletes the blob rows among `ids` that no file or version points at any more. Call it after
  * removing the references and before updating usage counters (see lockBlobs).
  */
-export async function deleteUnusedBlobs(
-  tx: Executor,
-  ids: string[],
-): Promise<{ id: string; volumeId: string }[]> {
+export async function deleteUnusedBlobs(tx: Executor, ids: string[]): Promise<{ id: string }[]> {
   const unique = [...new Set(ids)];
   await lockBlobs(tx, unique);
-  const out: { id: string; volumeId: string }[] = [];
+  const out: { id: string }[] = [];
   for (let i = 0; i < unique.length; i += 5000) {
     out.push(
       ...(await tx
         .delete(blobs)
         .where(sql`${inArray(blobs.id, unique.slice(i, i + 5000))} AND ${blobUnused}`)
-        .returning({ id: blobs.id, volumeId: blobs.volumeId })),
+        .returning({ id: blobs.id })),
     );
   }
   return out;
 }
 
-export async function deleteBlobFiles(ctx: AppContext, list: { id: string; volumeId: string }[]) {
+/**
+ * Deletes the files of blobs whose rows are gone. On every disk, not just the one a blob was on:
+ * a move cut off part way can have left a second copy, and with the row gone nothing else knows.
+ */
+export async function deleteBlobFiles(ctx: AppContext, list: { id: string }[]) {
+  if (list.length === 0) return;
+  const volumes = await ctx.volumes.allPaths();
   for (const b of list) {
-    const file = await ctx.volumes.blobFile(b).catch(() => null);
-    const targets = [...(file ? [file] : []), ...derivedPaths(ctx.config.cacheDir, b.id)];
+    const targets = [
+      ...volumes.map((v) => ctx.volumes.blobPath(v, b.id)),
+      ...derivedPaths(ctx.config.cacheDir, b.id),
+    ];
     await Promise.all(targets.map((t) => unlink(t).catch(() => {})));
   }
 }

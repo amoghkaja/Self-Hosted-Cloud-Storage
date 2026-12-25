@@ -682,7 +682,16 @@ function People() {
 
 // ── Storage ─────────────────────────────────────────────────────────────────
 
-function VolumeCard({ v, onEdit }: { v: Volume; onEdit: () => void }) {
+function VolumeCard({
+  v,
+  passesOn,
+  onEdit,
+}: {
+  v: Volume;
+  /** A landing disk with another disk to move its files to. */
+  passesOn: boolean;
+  onEdit: () => void;
+}) {
   const m = useAdminMutations();
   const [drainOpen, setDrainOpen] = useState(false);
   const tone = {
@@ -697,6 +706,7 @@ function VolumeCard({ v, onEdit }: { v: Volume; onEdit: () => void }) {
         <HardDrive size={18} className="text-muted" aria-hidden />
         <p className="font-medium">{v.name}</p>
         <Badge tone={v.online ? tone[v.status] : 'danger'}>{v.online ? v.status : 'offline'}</Badge>
+        {v.landing && v.status === 'active' && <Badge>new files land here</Badge>}
         <code className="ml-auto truncate text-xs text-muted">{v.path}</code>
       </div>
       {v.disk && v.usable && (
@@ -708,8 +718,9 @@ function VolumeCard({ v, onEdit }: { v: Volume; onEdit: () => void }) {
             showText={false}
           />
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            Family files {formatBytes(v.usedByAppBytes)} ({v.blobCount} files) ·{' '}
-            {formatBytes(v.usable.freeBytes)} free for the family
+            {passesOn ? 'Waiting to move to the other disks:' : 'Family files'}{' '}
+            {formatBytes(v.usedByAppBytes)} ({v.blobCount} files) ·{' '}
+            {formatBytes(v.usable.freeBytes)} free for {passesOn ? 'new files' : 'the family'}
             {v.capacityLimitBytes !== null && ` (limit ${formatBytes(v.capacityLimitBytes)})`}
           </p>
           <p className="text-xs text-muted tabular-nums">
@@ -881,12 +892,14 @@ function VolumeLimitsDialog({ v, onClose }: { v: Volume; onClose: () => void }) 
   const m = useAdminMutations();
   const [limit, setLimit] = useState<number | null>(v.capacityLimitBytes);
   const [reserve, setReserve] = useState<number | null>(v.reserveBytes);
+  const [landing, setLanding] = useState(v.landing);
   const save = async () => {
     try {
       await m.updateVolume.mutateAsync({
         id: v.id,
         capacityLimitBytes: limit,
         reserveBytes: reserve ?? 0,
+        landing,
       });
       onClose();
     } catch (err) {
@@ -919,7 +932,13 @@ function VolumeLimitsDialog({ v, onClose }: { v: Volume; onClose: () => void }) 
           label="Always keep free"
           value={reserve}
           onChange={setReserve}
-          hint="Space left untouched so the computer never runs completely out of room."
+          hint={`Space left untouched so the computer never runs completely out of room.${landing ? ' At least 5% of the disk (10 GB at most) while new files land here.' : ''}`}
+        />
+        <SwitchField
+          label="New files land here first"
+          description="They then move to your other disks in the background. For a small, fast disk next to a big, slow one: uploads finish sooner."
+          checked={landing}
+          onCheckedChange={setLanding}
         />
       </div>
     </Dialog>
@@ -943,7 +962,12 @@ function Storage() {
         {(d) => (
           <ul className="flex flex-col gap-3">
             {d.volumes.map((v) => (
-              <VolumeCard key={v.id} v={v} onEdit={() => setEditing(v)} />
+              <VolumeCard
+                key={v.id}
+                v={v}
+                passesOn={v.landing && d.volumes.some((o) => !o.landing && o.status === 'active')}
+                onEdit={() => setEditing(v)}
+              />
             ))}
           </ul>
         )}

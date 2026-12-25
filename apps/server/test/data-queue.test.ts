@@ -39,6 +39,16 @@ describe('job queue', () => {
     expect(await queued('drain-volume')).toBe(1);
   });
 
+  it('keeps one waiting job to empty the landing disks, however many files arrive', async () => {
+    for (let i = 0; i < 3; i++) await queue.send('move-landed', {});
+    expect(await queued('move-landed')).toBe(1);
+    // One that is already running may have looked before this file arrived: another one waits.
+    await queue.boss.fetch('move-landed');
+    await queue.send('move-landed', {});
+    await queue.send('move-landed', {});
+    expect(await queued('move-landed')).toBe(2);
+  });
+
   it('does not de-duplicate jobs that have no subject', async () => {
     await queue.send('purge-trash', {});
     await queue.send('purge-trash', {});

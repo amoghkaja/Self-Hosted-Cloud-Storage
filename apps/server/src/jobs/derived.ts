@@ -1,6 +1,7 @@
 import { isOfficeDocument } from '@familycloud/shared/all';
+import { and, eq } from 'drizzle-orm';
 import type { AppContext } from '../context';
-import type { BlobRow } from '../db/schema';
+import { type BlobRow, blobs, storageVolumes } from '../db/schema';
 import { isThumbnailable, isVideo } from '../storage/thumbs';
 import type { JobPayloads } from './queue';
 import { textSource } from './text';
@@ -35,6 +36,13 @@ export async function queueDerivedWork(ctx: AppContext, blobId: string, work: De
   if (work.previewStatus === 'pending') await send('office-preview');
   if (work.infoStatus === 'pending') await send('media-info');
   if (work.textStatus === 'pending') await send('extract-text');
+  const [landed] = await ctx.db
+    .select({ id: blobs.id })
+    .from(blobs)
+    .innerJoin(storageVolumes, eq(storageVolumes.id, blobs.volumeId))
+    .where(and(eq(blobs.id, blobId), eq(storageVolumes.landing, true)))
+    .catch(() => []);
+  if (landed) await ctx.jobs.send('move-landed', {}).catch(() => {});
 }
 
 /**

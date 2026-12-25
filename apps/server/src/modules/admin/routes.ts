@@ -44,9 +44,10 @@ import { clamdVersion } from '../../lib/clamav';
 import { randomToken, sha256 } from '../../lib/crypto';
 import { toAdminUser } from '../../lib/dto';
 import { AppError, badRequest, conflict, isUniqueViolation, notFound } from '../../lib/errors';
-import { volumeSpace } from '../../lib/space';
+import { familySpace, volumeSpace } from '../../lib/space';
 import { DAY_MS, toIso } from '../../lib/time';
 import { requireAdmin } from '../../plugins/auth';
+import { keptFree } from '../../storage/volume-manager';
 import { dropRecoveryCodes } from '../auth/service';
 import { trashSubtree } from '../files/tree';
 import { deleteAccount } from './delete-user';
@@ -73,7 +74,8 @@ async function volumeDtos(
         status: v.status,
         online: rt.online,
         capacityLimitBytes: v.capacityLimitBytes,
-        reserveBytes: v.reserveBytes,
+        reserveBytes: rt.disk ? keptFree(v, rt.disk) : v.reserveBytes,
+        landing: v.landing,
         usedByAppBytes: usage.get(v.id)?.bytes ?? 0,
         blobCount: usage.get(v.id)?.count ?? 0,
         disk: rt.disk,
@@ -117,8 +119,6 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
     let diskTotal = 0;
     let diskFree = 0;
     let reserve = 0;
-    let usableTotal = 0;
-    let usableFree = 0;
     const warnings: string[] = [];
     for (const v of volumes) {
       if (v.status === 'retired') continue;
@@ -139,10 +139,6 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
         diskTotal += v.disk.totalBytes;
         diskFree += v.disk.freeBytes;
         reserve += Math.min(v.reserveBytes, v.disk.freeBytes);
-        if (v.status === 'active' && v.usable) {
-          usableTotal += v.usable.totalBytes;
-          usableFree += v.usable.freeBytes;
-        }
         if (v.disk.freeBytes < v.disk.totalBytes * 0.1) {
           warnings.push(
             `Volume "${v.name}" is over 90% full (${formatBytes(v.disk.freeBytes)} free).`,
@@ -151,12 +147,22 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
       }
     }
 
+    const usable = familySpace(
+      volumes.map((v) => ({ ...v, dev: devs.get(v.id) ?? null, storedBytes: v.usedByAppBytes })),
+    );
+    const landing = volumes.find((v) => v.landing && v.status === 'active');
+    if (landing && !volumes.some((v) => !v.landing && v.status === 'active')) {
+      warnings.push(
+        `New files land on "${landing.name}" and stay there, because no other disk is taking files.`,
+      );
+    }
+
     const used = userList.reduce((s, u) => s + u.usedBytes, 0);
     const reserved = userList.reduce((s, u) => s + u.reservedBytes, 0);
     const active = userList.filter((u) => !u.disabled);
     const allocated = active.reduce((s, u) => s + (u.quotaBytes ?? 0), 0);
     const unlimited = active.filter((u) => u.quotaBytes === null).length;
-    const capacity = used + reserved + usableFree;
+    const capacity = used + reserved + usable.freeBytes;
     if (settings.globalCapacityBytes !== null && settings.globalCapacityBytes > capacity) {
       warnings.push(
         `The family storage limit (${formatBytes(settings.globalCapacityBytes)}) is more than the disks can hold (${formatBytes(capacity)}).`,
@@ -188,8 +194,8 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
         diskTotalBytes: diskTotal,
         diskFreeBytes: diskFree,
         reserveBytes: reserve,
-        usableTotalBytes: usableTotal,
-        usableFreeBytes: usableFree,
+        usableTotalBytes: usable.totalBytes,
+        usableFreeBytes: usable.freeBytes,
         familyCapacityBytes: Math.max(0, Math.floor(ceiling)),
         usedBytes: used,
         reservedBytes: reserved,
@@ -591,6 +597,8 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
         ip: req.clientIp,
         meta: req.body,
       });
+      // What is on it already moves too.
+      if (req.body.landing) await ctx.jobs.send('move-landed', {});
       return volumeDto(v.id);
     },
   );
@@ -604,7 +612,7 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
       if (v.status === 'retired') throw conflict('Volume is already retired');
       // Make sure the rest of the pool can take this volume's files before starting.
       const others = (await volumeDtos(ctx)).list.filter(
-        (o) => o.id !== v.id && o.status === 'active' && o.online && o.disk,
+        (o) => o.id !== v.id && o.status === 'active' && !o.landing && o.online && o.disk,
       );
       const stored = (await ctx.volumes.usage()).get(v.id)?.bytes ?? 0;
       const room = others.reduce(
@@ -615,7 +623,7 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
         throw new AppError(
           409,
           ErrorCode.STORAGE_FULL,
-          'Add another active volume before draining this one',
+          'Add another active volume (a landing disk doesn’t count) before draining this one',
         );
       }
       if (room < stored) {

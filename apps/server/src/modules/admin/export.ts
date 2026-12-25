@@ -43,12 +43,14 @@ export async function exportFiles(
         }
         if (!entry.blobId || !entry.volumeId) continue;
         await mkdir(path.dirname(dest), { recursive: true });
-        const src = await ctx.volumes.blobFile({ id: entry.blobId, volumeId: entry.volumeId });
-        // Never write through an existing file: after an earlier export it may be a hard link to
-        // another blob (the file was since renamed or replaced), and copying over it would
-        // overwrite that blob's bytes in the live store.
-        await rm(dest, { force: true });
-        await link(src, dest).catch(() => copyFile(src, dest, constants.COPYFILE_EXCL));
+        const blob = { id: entry.blobId, volumeId: entry.volumeId };
+        await ctx.volumes.withBlobFile(blob, async (src) => {
+          // Never write through an existing file: after an earlier export it may be a hard link
+          // to another blob (the file was since renamed or replaced), and copying over it would
+          // overwrite that blob's bytes in the live store.
+          await rm(dest, { force: true });
+          await link(src, dest).catch(() => copyFile(src, dest, constants.COPYFILE_EXCL));
+        });
         result.files++;
       } catch (err) {
         result.failed.push({

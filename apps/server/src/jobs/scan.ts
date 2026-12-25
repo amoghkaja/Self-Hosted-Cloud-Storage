@@ -19,7 +19,8 @@ const DAY_MS = 86_400_000;
  * so the queue retries; the hourly sweep picks up whatever is still waiting after that.
  */
 export async function scanBlob(ctx: AppContext, blobId: string): Promise<void> {
-  if (!ctx.config.clamav || !(await scanningOn(ctx))) return;
+  const { clamav } = ctx.config;
+  if (!clamav || !(await scanningOn(ctx))) return;
   const [blob] = await ctx.db.select().from(blobs).where(eq(blobs.id, blobId));
   // 'clean' is scanned again (see queuePendingScans). 'allowed' is an admin's decision and
   // 'infected' is final until one is made.
@@ -27,7 +28,7 @@ export async function scanBlob(ctx: AppContext, blobId: string): Promise<void> {
   const result =
     blob.size > MAX_SCAN_BYTES
       ? ({ status: 'too-large' } as const)
-      : await scanFile(ctx.config.clamav, await ctx.volumes.blobFile(blob));
+      : await ctx.volumes.withBlobFile(blob, (file) => scanFile(clamav, file));
   if (result.status !== 'infected') {
     await ctx.db
       .update(blobs)

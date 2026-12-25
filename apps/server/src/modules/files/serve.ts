@@ -1,5 +1,5 @@
 import { createReadStream, type ReadStream } from 'node:fs';
-import { open, stat } from 'node:fs/promises';
+import { type FileHandle, open, stat } from 'node:fs/promises';
 import { type PassThrough, Readable } from 'node:stream';
 import { ErrorCode, fileKind, type ThumbSize } from '@familycloud/shared/all';
 import { and, eq, sql } from 'drizzle-orm';
@@ -110,9 +110,8 @@ export async function sendBlob(
   opts: { inline: boolean },
 ) {
   await refuseUnsafe(ctx, blob.blobId);
-  const file = await ctx.volumes.blobFile({ id: blob.blobId, volumeId: blob.volumeId });
   return sendFileRange(req, reply, {
-    file,
+    open: () => ctx.volumes.openBlob({ id: blob.blobId, volumeId: blob.volumeId }),
     size: blob.size,
     etag: blobEtag(blob.blobId),
     name: blob.name,
@@ -145,7 +144,7 @@ export async function sendVideoStream(
     const st = await stat(file).catch(() => null);
     if (st) {
       return sendFileRange(req, reply, {
-        file,
+        open: () => open(file, 'r'),
         size: st.size,
         etag: `"${blob.blobId}-720"`,
         name: `${blob.name.replace(/\.[^.]*$/, '')}.mp4`,
@@ -188,7 +187,7 @@ export async function sendOfficePreview(
     });
   }
   return sendFileRange(req, reply, {
-    file,
+    open: () => open(file, 'r'),
     size: st.size,
     etag: `"${blob.blobId}-${sheet ? 'html' : 'pdf'}"`,
     name: `${blob.name.replace(/\.[^.]*$/, '')}.${sheet ? 'html' : 'pdf'}`,
@@ -206,7 +205,7 @@ async function sendFileRange(
   req: FastifyRequest,
   reply: FastifyReply,
   f: {
-    file: string;
+    open: () => Promise<FileHandle>;
     size: number;
     etag: string;
     name: string;
@@ -238,9 +237,9 @@ async function sendFileRange(
     throw new AppError(416, ErrorCode.VALIDATION, 'Requested range not satisfiable');
   }
 
-  let fh: Awaited<ReturnType<typeof open>>;
+  let fh: FileHandle;
   try {
-    fh = await open(f.file, 'r');
+    fh = await f.open();
   } catch (err) {
     req.log.error({ err, blobId: f.logId }, 'blob file missing');
     throw new AppError(500, ErrorCode.BLOB_MISSING, 'This file is unavailable (storage error)');
@@ -441,10 +440,10 @@ export async function sendZip(
     const ref = { id: e.blobId, volumeId: e.volumeId };
     zip.addReadStreamLazy(e.path, { compress: false, mtime, size: Number(e.size) }, (cb) => {
       ctx.volumes
-        .blobFile(ref)
-        .then((file) => {
-          if (output.destroyed) return;
-          const stream = createReadStream(file);
+        .openBlob(ref)
+        .then((fh) => {
+          if (output.destroyed) return fh.close();
+          const stream = fh.createReadStream();
           reading.add(stream);
           stream.once('close', () => reading.delete(stream));
           stream.on('error', (err) => zip.emit('error', err));

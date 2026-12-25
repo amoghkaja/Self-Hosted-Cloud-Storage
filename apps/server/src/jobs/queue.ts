@@ -7,6 +7,7 @@ export const JOBS = {
   hash: 'hash',
   scan: 'scan',
   drainVolume: 'drain-volume',
+  moveLanded: 'move-landed',
   purgeTrash: 'purge-trash',
   reconcileUsage: 'reconcile-usage',
   expireUploads: 'expire-uploads',
@@ -25,6 +26,7 @@ export interface JobPayloads {
   hash: { blobId: string };
   scan: { blobId: string };
   'drain-volume': { volumeId: string };
+  'move-landed': Record<string, never>;
   'purge-trash': Record<string, never>;
   'reconcile-usage': Record<string, never>;
   'expire-uploads': Record<string, never>;
@@ -44,7 +46,8 @@ export interface JobQueue {
  * Jobs about one blob or volume are de-duplicated per blob/volume id: a thumbnail or hash job
  * waiting in the queue already covers a second request, and a volume is drained by one job at a
  * time. Every job on these queues carries its key, since a keyless job would collide with all
- * the other keyless ones.
+ * the other keyless ones. That is just right for emptying the landing disks: one waiting job
+ * covers every upload before it.
  */
 const POLICY: Partial<Record<JobName, 'short' | 'exclusive'>> = {
   thumbnail: 'short',
@@ -55,6 +58,7 @@ const POLICY: Partial<Record<JobName, 'short' | 'exclusive'>> = {
   'media-info': 'short',
   'extract-text': 'short',
   'drain-volume': 'exclusive',
+  'move-landed': 'short',
 };
 
 function singletonKey(data: object): string | undefined {
@@ -88,9 +92,13 @@ export class PgBossQueue implements JobQueue {
               ? 1
               : 3,
           retryBackoff: true,
-          // Drains move whole disks; a long film takes a while to convert.
+          // Moves can be of whole disks; a long film takes a while to convert.
           expireInSeconds:
-            name === JOBS.drainVolume ? 24 * 3600 : name === JOBS.videoStream ? 6 * 3600 : 30 * 60,
+            name === JOBS.drainVolume || name === JOBS.moveLanded
+              ? 24 * 3600
+              : name === JOBS.videoStream
+                ? 6 * 3600
+                : 30 * 60,
         });
       }
     }

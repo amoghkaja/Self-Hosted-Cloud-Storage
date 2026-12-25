@@ -176,7 +176,7 @@ Every view route (`folder`, `content`, `stream`, `preview`, `thumbnail`, `zip`) 
 | POST | `/admin/users/:id/delete` | `{confirmEmail}`: delete a **disabled** account and everything in it for good |
 | GET / POST / DELETE | `/admin/invites[/:id]` | Invite links |
 | GET | `/admin/volumes/candidates` | Unregistered folders under the volumes root |
-| POST / PATCH | `/admin/volumes[/:id]` | Add a disk / change limits or pause |
+| POST / PATCH | `/admin/volumes[/:id]` | Add a disk / change limits, pause, or have new files land there first (`{landing: true}`) and move to the other disks in the background |
 | POST | `/admin/volumes/:id/drain`, `/cancel-drain` | Move files off a disk and retire it |
 | GET / PATCH | `/admin/settings` | Family limit, max file size, trash and version retention, default quota, allowed email domains |
 | GET / PATCH | `/admin/branding` | Word beside the logo, a link to the family's website, and a notice for the Privacy page |

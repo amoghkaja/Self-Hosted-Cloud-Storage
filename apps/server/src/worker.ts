@@ -5,6 +5,7 @@ import {
   drainVolume,
   expireUploads,
   hashBlob,
+  moveLanded,
   purgeExpiredTrash,
   reconcileUsage,
   recoverPendingWork,
@@ -19,7 +20,7 @@ import { makeVideoStream } from './jobs/video';
 import { purgeExpiredVersions } from './modules/versions/service';
 
 /**
- * Background worker: thumbnails, checksums, volume drains and scheduled maintenance.
+ * Background worker: thumbnails, checksums, moves between disks and scheduled maintenance.
  * Runs as a separate process so CPU-heavy media work never blocks the API event loop.
  */
 async function main() {
@@ -82,6 +83,11 @@ async function main() {
     JOBS.drainVolume,
     { localConcurrency: 1 },
     handle('drain-volume', (d) => drainVolume(ctx, d.volumeId)),
+  );
+  await boss.work(
+    JOBS.moveLanded,
+    { localConcurrency: 1 },
+    handle('move-landed', () => moveLanded(ctx)),
   );
   await boss.work(
     JOBS.purgeTrash,

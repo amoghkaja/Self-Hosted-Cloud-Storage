@@ -54,8 +54,12 @@ A file's contents change in one place, `replaceContent` (network-drive saves, "R
 A volume is a directory under `/data/volumes` containing a marker file with its ID. The host bind mount uses `propagation: rslave`, so a disk mounted on the host later appears inside the running container.
 
 - **Health:** each volume is probed (marker + `statfs`) at most every 10 s. A missing marker means *offline*, which covers the classic failure where an unmounted disk's empty mount point silently fills the root filesystem.
-- **Placement:** a new upload goes to the active, online volume with the most usable space. That's free space minus the volume's reserve minus bytes already promised to in-flight uploads, capped by an optional per-volume limit.
-- **Drain:** a job copies each blob to another volume, streaming it through SHA-256, re-hashes the copy, and flips `volume_id` in a transaction. Only then does it unlink the source. Readers holding the old file keep their open descriptor. The job is resumable and idempotent.
+- **Placement:** a new upload goes to the active, online volume with the most usable space. That's free space minus what the volume keeps free (`keptFree`) minus bytes already promised to in-flight uploads, capped by an optional per-volume limit. A volume marked `landing` that has room comes first, whatever the others have free.
+- **Moving a blob** (`moveBlob`): copy it to a temp file on the target, streaming it through SHA-256, fsync, re-hash the copy, rename it into place and fsync the directories, then check that the target is still mounted and has it: writes to an unmounted disk land in the empty folder under it. Only then come row locks, for a moment: lock the target volume's row, check that it's still active and that the blob is still on the source, and flip `volume_id`, noting the source in `moved_from`. After that commits the source is unlinked and `moved_from` cleared. A copy that didn't become the blob's place is deleted. Killed at any point, the row names a complete file; the hourly recovery deletes an original left behind.
+- **Slow disks and locks:** a disk can take a minute over one fsync, so none of that happens while holding a lock that requests wait for (a blob's row, the quota lock). No transaction stays open meanwhile either. What keeps two moves of the same blob apart is a lock in the worker's memory (`whileMoving`), since only the worker moves blobs.
+- **Drain:** a job moves every blob off a volume, then retires it. It is resumable and idempotent.
+- **Landing volumes:** the `move-landed` job moves blobs from them to the others (never to another landing volume), one at a time. A blob that can't be read or written is set aside for half an hour; after three in a row that the target didn't take, the run fails and is retried. When no other volume can take a blob it stops without an error, and the next upload or the hourly recovery tries again. Their free space doesn't count as family capacity, and what waits on them is subtracted from the others' (`familySpace`).
+- **Reading while blobs move:** a path is only good until the blob moves, and with a landing volume that's moments after the upload. Readers open files with `openBlob`/`withBlobFile`, which look up the volume again when the file isn't there; once open, a descriptor keeps working. Media jobs, whose tools open the path themselves, check `movedSince` before recording a file as unreadable, and leave it to their retry if it moved.
 
 ### Quotas
 
@@ -109,8 +113,8 @@ Older versions need **edit** access to see, download or restore (they may hold t
 | `sessions` | SHA-256 of session tokens; sliding (30 d) and absolute (90 d) expiry |
 | `invites` | Hashed single-use invite tokens with role and quota |
 | `nodes` | Folder tree: owner, parent, name, blob, trash state (`deleted_at`, `trash_root_id`) |
-| `blobs` | Where bytes live: volume, size, SHA-256, thumbnail status, virus scan status |
-| `storage_volumes` | Disks: path, status (active/readonly/draining/retired), limit, reserve |
+| `blobs` | Where bytes live: volume (and the one a move has yet to delete them from), size, SHA-256, thumbnail status, virus scan status |
+| `storage_volumes` | Disks: path, status (active/readonly/draining/retired), limit, reserve, whether new files land there first |
 | `upload_sessions`, `upload_chunks` | Resumable upload state (plus "replace" and, for file requests, the link) |
 | `shares` | Family shares (view/edit) |
 | `share_links` | Public links: token hash + encrypted token (so owners can copy it again), kind (view or file request), optional password, expiry, download limit, request size limit, counters |
@@ -141,7 +145,7 @@ Pre-compressed brotli and gzip copies of the web assets are produced at build ti
 
 ## Background jobs
 
-pg-boss queues live in PostgreSQL (no Redis). Jobs are retried with backoff; recurring ones use pg-boss's cron scheduler. Thumbnail and hash jobs are de-duplicated per file, and drains per disk, so re-queuing is always safe.
+pg-boss queues live in PostgreSQL (no Redis). Jobs are retried with backoff; recurring ones use pg-boss's cron scheduler. Thumbnail and hash jobs are de-duplicated per file, drains per disk, and one waiting `move-landed` job covers every upload before it, so re-queuing is always safe.
 
 | Job | Trigger |
 | --- | --- |
@@ -149,12 +153,13 @@ pg-boss queues live in PostgreSQL (no Redis). Jobs are retried with backoff; rec
 | `media-info` | After each photo or video upload: reads when and where it was taken (EXIF, or the video's tags) for album order. The file is never changed |
 | `extract-text` | After each PDF, text or Office upload (Office files once their PDF preview exists): stores the document's words (`pdftotext`, or the text itself) in `blob_texts`, indexed for full-text search |
 | `drain-volume` | Admin clicks "Move files off & retire"; resumed on worker start |
+| `move-landed` | After each upload that went to a landing disk, when one is switched on, and hourly |
 | `purge-trash` | Daily 03:17 (items older than the retention period) |
 | `purge-versions` | Daily 03:27 (older versions past their retention period) |
 | `reconcile-usage` | Daily 03:47 |
 | `expire-uploads` | Every 15 min (abandoned or crashed uploads release their reservation; temp files older than 2 days are removed) |
 | `cleanup-sessions` | Daily (also old invites and reset links, and audit entries older than a year) |
-| `recover-work` | Hourly: re-queues thumbnails, previews, streams, photo dates, document words and checksums whose job was lost (and the backlog of files stored before dates and words were read). Every media job does nothing if its work is already done, so a second run is harmless |
+| `recover-work` | Hourly: re-queues thumbnails, previews, streams, photo dates, document words, checksums and moves off landing disks whose job was lost (and the backlog of files stored before dates and words were read). Every media job does nothing if its work is already done, so a second run is harmless |
 
 ## Updates
 
@@ -202,7 +207,7 @@ The deployment is deliberately single-node. The seams to grow past it, roughly i
 1. **More app replicas.** The app is stateless. Move the session LRU to Redis (or accept the 30 s revocation window) and put a load balancer in front.
 2. **Object storage.** `VolumeManager` and `blobFile()` are the only code that knows blobs are local files. An S3 adapter (presigned downloads, multipart uploads) slots in there.
 3. **Database.** Listings and authz are indexed keyset queries. Add read replicas for listings, and partition `audit_log` by time.
-4. **Workers.** Add replicas; pg-boss is safe with multiple consumers. Move media work to dedicated machines.
+4. **Workers.** Add replicas for the media work, on dedicated machines; pg-boss is safe with multiple consumers. Keep `drain-volume`, `move-landed` and `recover-work` on one of them: what keeps two moves of a blob apart is in that process's memory.
 5. **Queue.** If job volume outgrows PostgreSQL, swap pg-boss for a dedicated broker behind the `JobQueue` interface.
 
 ## Repository layout
