@@ -8,6 +8,8 @@ to do yourself when updating is listed under **Before you update**.
 
 ## Unreleased
 
+## v0.9.1 (2026-12-25)
+
 ### Improved
 
 - **Document editor** (if you use it): the newest Collabora Online, 26.04.7. On a computer, it now
