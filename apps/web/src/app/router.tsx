@@ -111,6 +111,7 @@ export const router = createBrowserRouter([
         path: 'admin',
         lazy: () =>
           import('../features/admin/AdminPage').then((m) => ({
+            // biome-ignore lint/correctness/noComponentHookFactories: the router calls lazy() once
             Component: () => (
               <RequireAdmin>
                 <m.AdminPage />
