@@ -71,6 +71,8 @@ x-app: &app
 
 services:
   db:
+    # Keep the major version: 19 refuses to start on a database that 18 made. Moving on takes a
+    # dump and restore, which update.sh doesn't do yet: docs/releasing.md.
     image: postgres:18-alpine
     restart: unless-stopped
     logging: *logging

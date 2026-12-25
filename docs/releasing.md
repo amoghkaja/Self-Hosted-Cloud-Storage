@@ -46,6 +46,11 @@ Every change a family would notice adds a line to the **Unreleased** section of
 
 - **Database migrations run forwards only, on start**, and every release must update from
   *any* earlier release: people skip versions. Never edit a migration that has shipped.
+- **PostgreSQL keeps its major version** (18, which gets fixes until November 2030). A newer one
+  can't open the files an older one wrote, so the database of every existing install would refuse
+  to start, while CI's installer check, which starts with an empty database, still passes. Before
+  the version in `docker-compose.yml` can change, `update.sh` must learn to dump the database with
+  the old version and load it into the new one, with a test that updates an install that has files.
 - `update.sh` backs up the database first. Going back to an older version means restoring
   that backup (it does so itself when a new version crashes on start), so a release never needs
   a "downgrade" path. Automatic updates don't try a version that failed that way again: a fix

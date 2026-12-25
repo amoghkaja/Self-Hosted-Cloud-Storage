@@ -1,8 +1,9 @@
 version: 2
+# Routine updates come once a month. Security fixes don't wait for this: GitHub suggests them at once.
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -10,12 +11,19 @@ updates:
       # Node's types follow the Node version the app runs on (.nvmrc), not the newest Node.
       - dependency-name: '@types/node'
         update-types: [version-update:semver-major]
+      # The tests run on the database version that installs run on (see below).
+      - dependency-name: embedded-postgres
+        update-types: [version-update:semver-major]
   - package-ecosystem: docker
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
   - package-ecosystem: docker-compose
     directory: /deploy
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
+    ignore:
+      # A new major version can't open an existing install's database: docs/releasing.md.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
