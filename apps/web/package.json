@@ -23,7 +23,7 @@
     "radix-ui": "^1.7.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router": "^8.4.0"
+    "react-router": "^8.5.5"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

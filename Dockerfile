@@ -5,7 +5,7 @@ ARG NODE_VERSION=24
 
 # ── build ────────────────────────────────────────────────────────────────────
 FROM node:${NODE_VERSION}-bookworm-slim AS build
-RUN npm install -g pnpm@12.6.0
+RUN npm install -g pnpm@12.30.1
 WORKDIR /src
 
 # Install dependencies first (cached unless manifests change).
