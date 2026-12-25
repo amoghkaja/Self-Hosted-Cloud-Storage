@@ -11,3 +11,8 @@ allowBuilds:
   '@embedded-postgres/linux-x64': true
   '@embedded-postgres/windows-x64': true
   esbuild: true
+
+overrides:
+  # The API docs page still asks for version 10, whose glob and minimatch have known flaws.
+  # Remove this once @fastify/swagger-ui uses 11 itself.
+  '@fastify/swagger-ui>@fastify/static': ^11.0.0

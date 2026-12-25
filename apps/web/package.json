@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@familycloud/shared": "workspace:*",
-    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/browser": "^14.2.0",
     "@tanstack/react-query": "^5.104.1",
     "@tanstack/react-virtual": "^3.14.13",
     "hash-wasm": "^4.12.0",
