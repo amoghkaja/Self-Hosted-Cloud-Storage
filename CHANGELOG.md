@@ -10,7 +10,7 @@ to do yourself when updating is listed under **Before you update**.
 
 ### Improved
 
-- **Document editor** (if you use it): the newest Collabora Online, 26.04.6. On a computer, it now
+- **Document editor** (if you use it): the newest Collabora Online, 26.04.7. On a computer, it now
   offers each person a short tour the first time they open a text document, a spreadsheet or
   slides; **Skip** closes it.
 
