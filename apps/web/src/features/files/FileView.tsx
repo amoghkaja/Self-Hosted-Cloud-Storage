@@ -155,11 +155,15 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
   }, [rowHeight, virtualizer]);
 
   const ids = useMemo(() => p.items.map((i) => i.id), [p.items]);
+  // Without it (a public link, "Shared with me") clicks can't select: no ticks, and every click
+  // opens. The keyboard still can: Space, Ctrl+A and Shift+arrows.
+  const selectable = p.onSelectionChange !== undefined;
   // The item whose actions menu is open from the keyboard (Shift+F10 / the menu key).
   const [menuIndex, setMenuIndex] = useState<number | null>(null);
   const nav = useCollectionNav({
     ids,
     columns,
+    selectable,
     containerRef,
     onOpen: (i) => p.items[i] && p.onOpen(p.items[i]),
     onDelete: p.onDelete,
@@ -195,6 +199,9 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
   }, [lastRow, rowCount, hasMore, loadingMore, onLoadMore]);
 
   const selectionMode = nav.selected.size > 0;
+  // The second click of a double-click may land on what the first one brought up, such as the
+  // folder it opened: unless we're selecting, it mustn't open, tick or focus anything there.
+  const strayClick = (e: React.MouseEvent) => e.detail > 1 && !selectionMode;
 
   const renderItem = (item: T, index: number) => {
     const selected = nav.selected.has(item.id);
@@ -203,7 +210,7 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
     // Selecting from the menu is the discoverable way in on touch screens, where the check
     // circle is hidden and a tap opens the item.
     const actions: MenuAction[] =
-      p.onSelectionChange && own.length > 0
+      selectable && own.length > 0
         ? [
             ...own,
             {
@@ -230,18 +237,18 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
       'data-index': index,
       tabIndex: focused ? 0 : -1,
       'aria-selected': selected,
+      onMouseDown: (e: React.MouseEvent) => strayClick(e) && e.preventDefault(),
       onFocus: () => nav.onItemFocus(index),
-      onClick: (e: React.MouseEvent) => nav.onItemClick(index, e),
-      onDoubleClick: () => p.onOpen(item),
+      onClick: (e: React.MouseEvent) => strayClick(e) || nav.onItemClick(index, e),
     };
-    const check = (
+    const check = selectable && (
       <button
         type="button"
         tabIndex={-1}
         aria-label={selected ? `Deselect ${item.name}` : `Select ${item.name}`}
         onClick={(e) => {
           e.stopPropagation();
-          nav.toggle(index);
+          if (!strayClick(e)) nav.toggle(index);
         }}
         className={cn(
           // A 24px circle with a 44px touch area around it.
@@ -276,7 +283,6 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
               tabIndex={-1}
               aria-label={`More actions for ${item.name}`}
               onClick={(e) => e.stopPropagation()}
-              onDoubleClick={(e) => e.stopPropagation()}
               className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-3 hover:text-text pointer-coarse:size-11"
             >
               <EllipsisVertical size={18} aria-hidden />
@@ -301,7 +307,7 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
           aria-rowindex={index + 2}
           {...common}
           className={cn(
-            'group grid min-h-14 cursor-default grid-cols-[auto_1fr_auto] items-center gap-3 rounded-xl px-2 outline-none select-none [-webkit-touch-callout:none] @2xl:grid-cols-[auto_1fr_8rem_6rem_auto]',
+            'group grid min-h-14 cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-3 rounded-xl px-2 outline-none select-none [-webkit-touch-callout:none] @2xl:grid-cols-[auto_1fr_8rem_6rem_auto]',
             selected ? 'bg-accent-soft' : 'hover:bg-surface-2',
             'focus-visible:ring-2 focus-visible:ring-accent',
           )}
@@ -344,7 +350,7 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
         role="gridcell"
         {...common}
         className={cn(
-          'group relative flex cursor-default flex-col overflow-hidden rounded-xl border outline-none select-none [-webkit-touch-callout:none]',
+          'group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border outline-none select-none [-webkit-touch-callout:none]',
           selected
             ? 'border-accent ring-2 ring-accent'
             : 'border-border hover:border-border-strong',
@@ -395,7 +401,7 @@ function FileViewInner<T extends ViewItem>(p: FileViewProps<T>) {
         >
           <div
             role="columnheader"
-            className={cn('w-[68px]', !selectionMode && 'pointer-coarse:w-9')}
+            className={cn(selectable ? 'w-[68px]' : 'w-9', !selectionMode && 'pointer-coarse:w-9')}
           >
             <span className="sr-only">Type</span>
           </div>

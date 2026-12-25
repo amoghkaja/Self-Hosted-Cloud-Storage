@@ -1,9 +1,9 @@
 import { GiB } from '@familycloud/shared';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { TooltipProvider } from '../components/ui';
+import { Dialog, TooltipProvider } from '../components/ui';
 import { expectAccessible, mockFetch, renderWithProviders } from '../test/utils';
 import { ByteSizeInput } from './admin/ByteSizeInput';
 import { LoginPage } from './auth/LoginPage';
@@ -131,11 +131,207 @@ describe('FileView', () => {
     await waitFor(() =>
       expect(rows.every((r) => r.getAttribute('aria-selected') === 'true')).toBe(true),
     );
+    // Focus returns to the row a frame after the menu closes: a menu opened sooner would lose it.
+    await waitFor(() => expect(rows[2]).toHaveFocus());
     // Everything is selected: the menu no longer offers it.
     await userEvent.click(screen.getByRole('button', { name: 'More actions for notes.txt' }));
     expect(
       within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'Select all' }),
     ).toBeNull();
+  });
+
+  it('a click opens; the tick or Ctrl/Shift-click selects, and then clicks add and remove', async () => {
+    const onOpen = vi.fn();
+    renderWithProviders(
+      <FileView
+        items={items}
+        view="list"
+        label="Files"
+        onOpen={onOpen}
+        onSelectionChange={() => {}}
+        actionsFor={() => []}
+      />,
+    );
+    const rows = within(await screen.findByRole('grid'))
+      .getAllByRole('row')
+      .slice(1);
+    const selected = () => rows.map((r) => r.getAttribute('aria-selected') === 'true');
+
+    await userEvent.click(rows[2]!);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(items[2]);
+    expect(selected()).toEqual([false, false, false, false]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Select Photos' }));
+    expect(selected()).toEqual([true, false, false, false]);
+    await userEvent.click(rows[1]!);
+    expect(selected()).toEqual([true, true, false, false]);
+    await userEvent.click(rows[0]!);
+    await userEvent.click(rows[1]!);
+    expect(selected()).toEqual([false, false, false, false]);
+
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}');
+    await user.click(rows[1]!); // nothing selected yet: starts here
+    await user.click(rows[3]!);
+    await user.keyboard('{/Shift}{Control>}');
+    await user.click(rows[2]!);
+    await user.keyboard('{/Control}');
+    expect(selected()).toEqual([false, true, false, true]);
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('a double-click opens once: its second click may land on what the first brought up', async () => {
+    const onOpen = vi.fn();
+    const onDelete = vi.fn();
+    renderWithProviders(
+      <FileView
+        items={items}
+        view="grid"
+        label="Files"
+        onOpen={onOpen}
+        onDelete={onDelete}
+        onSelectionChange={() => {}}
+        actionsFor={() => []}
+      />,
+    );
+    const recipes = await screen.findByText('Recipes');
+    await userEvent.dblClick(recipes);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(items[1]);
+
+    // On another item, or its tick, it does nothing at all: Delete stays with the one opened.
+    for (const other of [
+      screen.getByText('taxes.pdf'),
+      screen.getByRole('button', { name: 'Select taxes.pdf' }),
+    ]) {
+      await userEvent.pointer([
+        { keys: '[MouseLeft]', target: recipes },
+        { keys: '[MouseLeft]', target: other },
+      ]);
+      await userEvent.keyboard('{Delete}');
+      expect(onDelete).toHaveBeenLastCalledWith(['id1']);
+    }
+    expect(onOpen).toHaveBeenCalledTimes(3);
+
+    // While selecting, every click counts.
+    await userEvent.click(screen.getByRole('button', { name: 'Select Photos' }));
+    await userEvent.dblClick(recipes);
+    await userEvent.keyboard('{Delete}');
+    expect(onDelete).toHaveBeenLastCalledWith(['id0']);
+  });
+
+  it.each([
+    [
+      'the arrow keys were',
+      async (rows: HTMLElement[]) => {
+        rows[0]!.focus();
+        await userEvent.keyboard('{ArrowDown}');
+        await waitFor(() => expect(rows[1]).toHaveFocus());
+        await userEvent.keyboard('{ArrowUp}');
+        await waitFor(() => expect(rows[0]).toHaveFocus());
+      },
+    ],
+    [
+      'a cleared selection was',
+      async () => {
+        await userEvent.click(screen.getByRole('button', { name: 'Select Photos' }));
+        await userEvent.keyboard('{Escape}');
+      },
+    ],
+  ])('after a click, Shift+arrow starts from that item, not from where %s', async (_, before) => {
+    const onDelete = vi.fn();
+    renderWithProviders(
+      <FileView
+        items={items}
+        view="list"
+        label="Files"
+        onOpen={() => {}}
+        onDelete={onDelete}
+        onSelectionChange={() => {}}
+        actionsFor={() => []}
+      />,
+    );
+    const rows = within(await screen.findByRole('grid'))
+      .getAllByRole('row')
+      .slice(1);
+    await before(rows);
+    await userEvent.click(rows[2]!);
+    await userEvent.keyboard('{Shift>}{ArrowDown}{/Shift}{Delete}');
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(['id2', 'id3']);
+  });
+
+  it('a click drops what the keyboard selected in a list without onSelectionChange', async () => {
+    const onDelete = vi.fn();
+    renderWithProviders(
+      <FileView
+        items={items}
+        view="list"
+        label="Files"
+        onOpen={() => {}}
+        onDelete={onDelete}
+        actionsFor={() => []}
+      />,
+    );
+    const rows = within(await screen.findByRole('grid'))
+      .getAllByRole('row')
+      .slice(1);
+    rows[0]!.focus();
+    await userEvent.keyboard(' ');
+    expect(rows[0]).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(rows[2]!);
+    await userEvent.keyboard('{Delete}');
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(['id2']);
+  });
+
+  it('an opened item stays the current one when the list changes around it', async () => {
+    const onDelete = vi.fn();
+    let land = (_at: number) => {};
+    function Harness() {
+      const [list, setList] = useState(items);
+      const [open, setOpen] = useState(false);
+      land = (at) => setList(list.toSpliced(at, 0, { ...items[0]!, id: `new${at}` }));
+      return (
+        <>
+          <FileView
+            items={list}
+            view="list"
+            label="Files"
+            onOpen={() => setOpen(true)}
+            onDelete={onDelete}
+            onSelectionChange={() => {}}
+            actionsFor={() => []}
+          />
+          <Dialog open={open} onOpenChange={setOpen} title="Preview" />
+        </>
+      );
+    }
+    renderWithProviders(<Harness />);
+    await userEvent.click(await screen.findByRole('row', { name: /Recipes/ }));
+    act(() => land(0)); // an upload, sorted above it
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.keyboard('{Shift>}{ArrowDown}{/Shift}{Delete}');
+    expect(onDelete).toHaveBeenLastCalledWith(['id1', 'id2']);
+
+    // Until the user moves on, here to notes.txt.
+    await waitFor(() => expect(screen.getByRole('row', { name: /notes\.txt/ })).toHaveFocus());
+    await userEvent.keyboard('{Escape}');
+    act(() => land(5));
+    await userEvent.keyboard('{Delete}');
+    expect(onDelete).toHaveBeenLastCalledWith(['id2']);
+  });
+
+  it('has no ticks without onSelectionChange: every click opens', async () => {
+    const onOpen = vi.fn();
+    renderWithProviders(
+      <FileView items={items} view="list" label="Files" onOpen={onOpen} actionsFor={() => []} />,
+    );
+    const row = await screen.findByRole('row', { name: /Recipes/ });
+    expect(screen.queryByRole('button', { name: /^Select/ })).toBeNull();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}');
+    await user.click(row);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(items[1]);
+    expect(row).toHaveAttribute('aria-selected', 'false');
   });
 
   it('keeps keyboard focus in the list when the focused item is removed', async () => {

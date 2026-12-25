@@ -8,6 +8,12 @@ to do yourself when updating is listed under **Before you update**.
 
 ## Unreleased
 
+### Improved
+
+- **Files open with one click** on a computer, as they already did on phones, instead of being
+  selected. To select files in a folder, use the round tick that appears when you point at one, or
+  Ctrl-click or Shift-click; while anything is selected, clicks add or remove files.
+
 ## v0.8.1 (2026-10-16)
 
 ### Improved

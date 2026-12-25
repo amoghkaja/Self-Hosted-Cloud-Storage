@@ -65,7 +65,7 @@ test.describe
       // (Escape would first dismiss the toast: Radix gives the newest layer the key.)
       await history.getByRole('button', { name: 'Close' }).last().click();
 
-      await page.getByRole('row', { name: new RegExp(name) }).dblclick();
+      await page.getByRole('row', { name: new RegExp(name) }).click();
       await expect(page.getByRole('dialog')).toContainText('first draft');
     });
 
@@ -117,8 +117,8 @@ test.describe
       await guest.close();
 
       await share.getByRole('button', { name: 'Close' }).click();
-      await page.getByRole('row', { name: new RegExp(folder) }).dblclick();
-      await page.getByRole('row', { name: /Cousin Meera/ }).dblclick();
+      await page.getByRole('row', { name: new RegExp(folder) }).click();
+      await page.getByRole('row', { name: /Cousin Meera/ }).click();
       await expect(page.getByRole('row', { name: /beach\.txt/ })).toBeVisible();
     });
   });

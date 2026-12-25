@@ -155,7 +155,7 @@ Errors are announced assertively, everything else politely. Toasts sit at the to
   - Space toggles; Ctrl/Cmd+A selects all; Escape clears.
   - Enter opens, Delete trashes, F2 renames.
   - Shift+F10 or the menu key opens the item's actions.
-- **Mouse and touch:** click selects, Ctrl/Shift-click multi-selects, double-click opens. On touch devices a tap opens and a long-press opens the context menu; its **Select** and **Select all** start selecting, after which taps toggle items.
+- **Mouse and touch:** a click or tap opens. The round tick (shown on hover), Ctrl/Shift-click, or **Select** and **Select all** in the item's menu (right-click or long-press) start selecting, after which clicks and taps toggle items. Lists without `onSelectionChange` (search, Recent, Starred, "Shared with me" and public links) offer none of these: every click opens, and only the keyboard can select, until the next click.
 - **Infinite scroll** fetches the next page as you near the end.
 - Selection is keyed by id, so it survives re-sorting and background refreshes.
 

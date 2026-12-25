@@ -57,7 +57,7 @@ test.describe
       await page.getByLabel('Folder name').fill(FOLDER);
       await page.getByRole('button', { name: 'Create' }).click();
       await expect(folderRow(page)).toBeVisible();
-      await folderRow(page).dblclick();
+      await folderRow(page).click();
       await expect(page.getByRole('navigation', { name: 'Folder path' })).toContainText(FOLDER);
 
       await page.locator('input[type=file]:not([webkitdirectory])').setInputFiles([
@@ -75,12 +75,13 @@ test.describe
       await expect(page.getByRole('row', { name: /beach\.png/ })).toBeVisible();
       await shot(page, '03-folder-with-files');
 
-      await page.getByRole('row', { name: /notes\.txt/ }).dblclick();
+      await page.getByRole('row', { name: /notes\.txt/ }).click();
       await expect(page.getByRole('dialog')).toContainText('sunscreen');
       await shot(page, '04-text-preview');
       await page.keyboard.press('Escape');
 
-      await page.getByRole('row', { name: /notes\.txt/ }).click();
+      await page.getByRole('row', { name: /notes\.txt/ }).hover();
+      await page.getByRole('button', { name: 'Select notes.txt' }).click();
       await page.keyboard.press('Delete');
       await expect(page.getByText('Moved “notes.txt” to trash', { exact: true })).toBeVisible();
       await expect(page.getByRole('row', { name: /notes\.txt/ })).toHaveCount(0);
@@ -135,7 +136,7 @@ test.describe
 
       await mom.goto('/shared');
       await expect(folderRow(mom)).toBeVisible();
-      await folderRow(mom).dblclick();
+      await folderRow(mom).click();
       await expect(mom.getByRole('row', { name: /beach\.png/ })).toBeVisible();
       await expect(mom.getByText('view only')).toBeVisible();
       await mom.close();

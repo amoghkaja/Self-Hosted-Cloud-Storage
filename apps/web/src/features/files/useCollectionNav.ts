@@ -15,6 +15,8 @@ export interface CollectionNavOptions {
   ids: string[];
   /** 1 for list view; tiles per row for grid view (enables left/right movement). */
   columns: number;
+  /** Whether clicks can select at all; if not, every click opens. */
+  selectable: boolean;
   onOpen: (index: number) => void;
   onDelete?: (ids: string[]) => void;
   onRename?: (index: number) => void;
@@ -24,15 +26,12 @@ export interface CollectionNavOptions {
   containerRef: React.RefObject<HTMLElement | null>;
 }
 
-const isTouch = () =>
-  typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
-
 /**
  * Selection + roving focus for the file list/grid (WAI-ARIA grid pattern).
  * Selection is keyed by id so it survives re-sorting and background refreshes.
  */
 export function useCollectionNav(o: CollectionNavOptions) {
-  const { ids, columns } = o;
+  const { ids, columns, selectable } = o;
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [focus, setFocus] = useState(0);
   const anchor = useRef<number | null>(null);
@@ -79,6 +78,16 @@ export function useCollectionNav(o: CollectionNavOptions) {
     setFocus(next);
     focusItem(next);
   }, [ids, count, focus, focusItem]);
+
+  // The item last opened with a click. It isn't selected, so when the list changes around it (an
+  // upload lands while it's open) it must stay the current one: Delete would hit a neighbour.
+  const openedId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const at = openedId.current ? ids.indexOf(openedId.current) : -1;
+    if (at < 0) return;
+    setFocus(at);
+    anchor.current = at;
+  }, [ids]);
 
   const moveTo = useCallback(
     (index: number, extend: boolean) => {
@@ -207,21 +216,21 @@ export function useCollectionNav(o: CollectionNavOptions) {
       setFocus(index);
       const id = ids[index];
       if (!id) return;
-      if (e.shiftKey && anchor.current !== null) {
+      const selecting = selected.size > 0;
+      if (selectable && e.shiftKey && selecting && anchor.current !== null) {
         const [a, b] = anchor.current < index ? [anchor.current, index] : [index, anchor.current];
         setSelected(new Set(ids.slice(a, b + 1)));
         return;
       }
-      if (e.metaKey || e.ctrlKey) return toggle(index);
-      // Touch: a tap opens (like Files/Drive on phones) unless we're already selecting.
-      if (isTouch()) {
-        if (selected.size > 0) return toggle(index);
-        return latest.current.onOpen(index);
-      }
+      // A click opens, like a tap, unless we're already selecting.
+      if (selectable && (selecting || e.shiftKey || e.metaKey || e.ctrlKey)) return toggle(index);
+      // Shift+arrows and Delete start over from this item, not from an older anchor or selection.
       anchor.current = index;
-      setSelected(new Set([id]));
+      if (selecting) clear();
+      openedId.current = id;
+      latest.current.onOpen(index);
     },
-    [ids, selected.size, toggle],
+    [ids, selectable, selected.size, toggle, clear],
   );
 
   /** Put on each item: tracks which item holds focus (see the removal handling above). */
@@ -229,6 +238,7 @@ export function useCollectionNav(o: CollectionNavOptions) {
     (index: number) => {
       setFocus(index);
       focusedId.current = ids[index] ?? null;
+      if (focusedId.current !== openedId.current) openedId.current = null;
     },
     [ids],
   );
