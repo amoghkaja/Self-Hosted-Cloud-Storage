@@ -8,6 +8,18 @@ to do yourself when updating is listed under **Before you update**.
 
 ## Unreleased
 
+### Improved
+
+- **Document editor** (if you use it): the newest Collabora Online, 26.04.6. On a computer, it now
+  offers each person a short tour the first time they open a text document, a spreadsheet or
+  slides; **Skip** closes it.
+
+### Security
+
+- **Building blocks:** the web server and many of the other packages Family Cloud is built from
+  are updated, which closes the known security flaws in them. There's nothing to do, and everyone
+  stays signed in.
+
 ## v0.9.0 (2026-12-25)
 
 ### New
