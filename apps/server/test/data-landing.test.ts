@@ -206,14 +206,15 @@ async function onFlush(
  * the copy is there, but the database doesn't say so yet.
  */
 async function whilePlacing(hook: () => Promise<unknown>, run: () => Promise<unknown>) {
-  let ran = false;
+  let hooked: Promise<unknown> | undefined;
   await onFlush(async (file, sync) => {
     await sync();
-    if (ran || !(await stat(file)).isDirectory()) return;
-    ran = true;
-    await hook();
+    if (hooked || !(await stat(file)).isDirectory()) return;
+    hooked = hook();
+    await hooked;
   }, run);
-  expect(ran).toBe(true);
+  expect(hooked).toBeDefined();
+  await hooked; // the mover takes a check that failed in there for a disk that didn't take the file
 }
 
 /** Runs `hook` once, as a move that is done looks whether it can delete the original on `d`. */
@@ -963,7 +964,8 @@ describe('a disk that takes a minute to write something out', () => {
       async () => {
         const [open] = await env.ctx.db.execute<{ n: number }>(
           sql`SELECT count(*)::int AS n FROM pg_stat_activity
-              WHERE datname = current_database() AND xact_start IS NOT NULL AND pid <> pg_backend_pid()`,
+              WHERE datname = current_database() AND xact_start IS NOT NULL AND pid <> pg_backend_pid()
+              AND backend_type = 'client backend'`, // not an autovacuum that happens to be running
         );
         expect(open!.n).toBe(0);
         await env.ctx.db.execute(
