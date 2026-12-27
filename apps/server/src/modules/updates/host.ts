@@ -1,15 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import {
-  type FileHandle,
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AppVersion,
@@ -22,12 +12,12 @@ import {
 } from '@familycloud/shared/all';
 import { z } from 'zod';
 import { parseChangelog } from '../../lib/changelog';
+import { isFolder, readSmall } from '../../lib/shared-folder';
 
 // The update helper on the host (scripts/update.sh --cron) and the app share cache/updates: the
 // helper leaves what it found and did there, and the app leaves it requests, empty files whose
-// name is the whole request. The worker has the same folder as the same user, so nothing in it
-// is trusted: files are read without following links, size-limited and validated, and requests
-// are new files renamed into place, never written through a name someone else put there.
+// name is the whole request. Nothing in it is trusted (see lib/shared-folder), and requests are new
+// files renamed into place, never written through a name someone else put there.
 
 /** status.json, as update.sh writes it. */
 const HostStatus = z.object({
@@ -74,29 +64,6 @@ export interface HostFiles {
 const REQUEST =
   /^request-(check|auto-on|auto-off|office-on|office-off|update-[A-Za-z0-9][A-Za-z0-9._+-]{0,63})$/;
 const MINUTE = 60_000;
-
-/** A small regular file, or null: never through a link, never a FIFO or device, never too big. */
-async function readSmall(file: string, max: number): Promise<string | null> {
-  let fh: FileHandle | undefined;
-  try {
-    fh = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    if (!(await fh.stat()).isFile()) return null;
-    const buf = Buffer.alloc(max + 1);
-    const { bytesRead } = await fh.read(buf, 0, max + 1, 0);
-    return bytesRead > max ? null : buf.toString('utf8', 0, bytesRead);
-  } catch {
-    return null;
-  } finally {
-    await fh?.close();
-  }
-}
-
-async function isFolder(dir: string): Promise<boolean> {
-  return lstat(dir).then(
-    (s) => s.isDirectory(),
-    () => false,
-  );
-}
 
 function parseStatus(text: string | null): HostStatus | null {
   if (text === null) return null;

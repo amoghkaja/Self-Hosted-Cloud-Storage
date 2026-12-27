@@ -74,6 +74,8 @@ export const Settings = z.object({
     .max(10),
   /** Check uploads for viruses. Only does anything when a scanner is installed (CLAMAV_HOST). */
   virusScan: z.boolean(),
+  /** Admins are told when the last backup that worked is longer ago than this. */
+  backupWarnDays: z.number().int().min(1).max(30),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultQuotaBytes: 50 * GiB,
   allowedEmailDomains: [],
   virusScan: true,
+  backupWarnDays: 3,
 };
 
 export const UpdateSettingsBody = Settings.partial();

@@ -1124,14 +1124,21 @@ function SettingsForm({
     versions !== '' && Number.isInteger(versionDays) && versionDays >= 0 && versionDays <= 365
       ? null
       : 'Enter a whole number of days from 0 to 365.';
+  const [backupWarn, setBackupWarn] = useState(String(initial.backupWarnDays));
+  const backupWarnDays = Number(backupWarn);
+  const backupWarnError =
+    Number.isInteger(backupWarnDays) && backupWarnDays >= 1 && backupWarnDays <= 30
+      ? null
+      : 'Enter a whole number of days from 1 to 30.';
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    if (retentionError || versionsError || selfLockout) return;
+    if (retentionError || versionsError || backupWarnError || selfLockout) return;
     try {
       await m.updateSettings.mutateAsync({
         ...s,
         trashRetentionDays: retentionDays,
         versionRetentionDays: versionDays,
+        backupWarnDays,
         allowedEmailDomains: domains,
       });
       toast.success('Settings saved');
@@ -1221,6 +1228,18 @@ function SettingsForm({
           </p>
         )}
       </div>
+      <TextField
+        label="Warn when there's been no backup for (days)"
+        type="number"
+        min={1}
+        max={30}
+        step={1}
+        value={backupWarn}
+        onChange={(e) => setBackupWarn(e.target.value)}
+        error={backupWarn === '' ? null : backupWarnError}
+        hint="Only once a backup has reported here. Overview shows how they're doing."
+        required
+      />
       <VirusScanSetting on={s.virusScan} onChange={(v) => setS({ ...s, virusScan: v })} />
       <Button
         type="submit"

@@ -62,6 +62,21 @@ Schedule it nightly (`crontab -e`):
 
 > **Keep the restic password somewhere other than this computer.** Without it the backups can't be read, by anyone, including you.
 
+### See whether backups work
+
+**Admin → Overview → Health** shows when the last backup worked, whether it had the files too or only the database, and what went wrong if one failed. `backup.sh` reports there by itself. Admins see a note on every page when one fails, or when none has worked for 3 days (change that under **Admin → Settings**).
+
+If you back up with something else, have it report too, also over SSH from another computer:
+
+```bash
+./scripts/backup-report.sh ok --name my-nas
+./scripts/backup-report.sh failed --name my-nas --problem "The disk is full"
+```
+
+Add `--covers database` if it doesn't copy the files. A backup you no longer use stays in the list until you delete its files in `/srv/familycloud/cache/backup/`.
+
+The app believes what the backup says about itself: it can't look inside. That's what the yearly test is for.
+
 Test a restore once a year. A backup you've never restored is a hope, not a backup.
 
 ## Restoring

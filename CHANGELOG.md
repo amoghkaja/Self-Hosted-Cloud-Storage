@@ -17,6 +17,12 @@ to do yourself when updating is listed under **Before you update**.
   changes a file. What to do about a damaged one:
   [docs/storage-and-disks.md](docs/storage-and-disks.md#checking-files-for-damage).
 
+- **See whether backups work:** Health also shows when the last backup worked, whether it had the
+  files or only the database, and what went wrong if it failed. Admins see a note when one fails or
+  when there was none for 3 days (**Admin → Settings**). `scripts/backup.sh` reports by itself, and
+  any other backup can with `scripts/backup-report.sh`:
+  [docs/backup-restore.md](docs/backup-restore.md#see-whether-backups-work).
+
 ### Fixed
 
 - **Uploading a file again** after the stored one was damaged now stores the good copy. Before, it

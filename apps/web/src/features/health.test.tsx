@@ -1,5 +1,5 @@
 import type { HealthStatus } from '@familycloud/shared';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { HealthBanner } from '../app/HealthBanner';
@@ -11,7 +11,21 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString(
 function health(over: Partial<HealthStatus> = {}): HealthStatus {
   return {
     alerts: [],
-    files: { total: 21, unchecked: 0, everyDays: 30, lastRunAt: hoursAgo(5), damaged: [] },
+    files: {
+      total: 21,
+      unchecked: 0,
+      everyDays: 30,
+      lastRunAt: hoursAgo(5),
+      damagedCount: 0,
+      damaged: [],
+    },
+    backups: {
+      lastAt: hoursAgo(7),
+      covers: 'everything',
+      overdue: false,
+      warnDays: 3,
+      sources: [{ name: 'restic', covers: 'everything', okAt: hoursAgo(7), failed: null }],
+    },
     disks: [{ id: 'd1', name: 'disk1', problem: null, freeBytes: 95 * 1024 ** 3 }],
     ...over,
   };
@@ -36,6 +50,9 @@ describe('Health in Admin → Overview', () => {
     expect(screen.getByText(/Each of the 21 stored files is read again/)).toHaveTextContent(
       'Last check 5 hours ago.',
     );
+    expect(screen.getByText('Backed up').parentElement).toHaveTextContent(
+      'Last one that worked: 7 hours ago, files and database.',
+    );
     expect(screen.getByText('The disk is working')).toBeInTheDocument();
     await expectAccessible(container);
   });
@@ -56,7 +73,7 @@ describe('Health in Admin → Overview', () => {
   it('lists damaged files, and has one read again', async () => {
     const calls = mockFetch({
       'GET /admin/health': () => ({
-        json: health({ files: { ...health().files, damaged: [photo] } }),
+        json: health({ files: { ...health().files, damagedCount: 1, damaged: [photo] } }),
       }),
       'POST /admin/health/files/b1/check': () => ({ json: { ok: true } }),
     });
@@ -71,6 +88,43 @@ describe('Health in Admin → Overview', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.path === '/admin/health/files/b1/check')).toBe(true),
     );
+  });
+
+  it('says how to set up a backup when none has reported', async () => {
+    const backups = { ...health().backups, lastAt: null, covers: null, sources: [] };
+    show(health({ backups }));
+    const { container } = renderWithProviders(<HealthCard />);
+    expect(await screen.findByText('No backup has reported yet')).toBeInTheDocument();
+    expect(screen.getByText('./scripts/backup-setup.sh')).toBeInTheDocument();
+    await expectAccessible(container);
+  });
+
+  it('does not call a copy of the database a backup of the files', async () => {
+    show(health({ backups: { ...health().backups, covers: 'database' } }));
+    renderWithProviders(<HealthCard />);
+    expect(
+      await screen.findByText('Only the database is backed up, not the files'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Backed up')).not.toBeInTheDocument();
+  });
+
+  it('says which backup failed and why, and when there was none for too long', async () => {
+    const restic = health().backups.sources[0]!;
+    const failed = { at: hoursAgo(2), problem: 'The disk is full' };
+    const backups = {
+      ...health().backups,
+      overdue: true,
+      sources: [{ ...restic, name: 'nas', okAt: null, failed }, restic],
+    };
+    show(health({ backups }));
+    const first = renderWithProviders(<HealthCard />);
+    const title = await screen.findByText("A backup didn't work");
+    expect(title.parentElement).toHaveTextContent('nas, 2 hours ago: The disk is full.');
+    expect(title.parentElement).toHaveTextContent('nas: none yet, restic: 7 hours ago');
+    first.unmount();
+    show(health({ backups: { ...backups, sources: [restic] } }));
+    renderWithProviders(<HealthCard />);
+    expect(await screen.findByText('No backup for more than 3 days')).toBeInTheDocument();
   });
 
   it('says what is wrong with a disk', async () => {
@@ -128,6 +182,14 @@ describe('the note about problems on every page', () => {
       '/admin?tab=settings',
     );
     second.unmount();
+
+    // The newest one was solved: what is left is what was dismissed before.
+    const older = show(health({ alerts: [{ ...damaged, latestAt: hoursAgo(9) }] }));
+    const third = renderWithProviders(<HealthBanner />);
+    await waitFor(() => expect(older).toHaveLength(1));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(region()).not.toBeInTheDocument();
+    third.unmount();
 
     show(health({ alerts: [{ ...damaged, count: 3, latestAt: hoursAgo(1) }] }));
     renderWithProviders(<HealthBanner />);

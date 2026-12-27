@@ -14,6 +14,10 @@ export function alertText(kind: AlertKind, count = 1): string {
       return one ? "A disk can't be read." : `${count} disks can't be read.`;
     case 'disk-full':
       return one ? 'A disk is almost full.' : `${count} disks are almost full.`;
+    case 'backup-failed':
+      return one ? "A backup didn't work." : `${count} backups didn't work.`;
+    case 'backup-overdue':
+      return "There hasn't been a backup for a while.";
   }
 }
 

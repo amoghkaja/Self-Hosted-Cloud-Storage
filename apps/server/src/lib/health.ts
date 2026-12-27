@@ -3,6 +3,7 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { AppContext } from '../context';
 import { alerts, blobs, nodes, storageVolumes } from '../db/schema';
 import { audit } from './audit';
+import { backupHealth, readBackups } from './backups';
 import { DAY_MS } from './time';
 
 /** The nightly file check (jobs/verify), as it last went. Kept under this settings key. */
@@ -85,8 +86,13 @@ export async function diskHealth(ctx: AppContext, open: OpenAlert[]) {
   );
 }
 
+export async function currentBackups(ctx: AppContext) {
+  const { backupWarnDays } = await ctx.settings.get();
+  return backupHealth(await readBackups(ctx.config.cacheDir), backupWarnDays);
+}
+
 /** Files people have now: not in the trash, and not just an older version of one. */
-const inUse = sql`EXISTS (SELECT 1 FROM ${nodes}
+export const inUse = sql<boolean>`EXISTS (SELECT 1 FROM ${nodes}
   WHERE ${nodes.blobId} = ${blobs.id} AND ${nodes.deletedAt} IS NULL)`;
 
 const KEEP_RESOLVED_MS = 90 * DAY_MS;
@@ -109,6 +115,11 @@ export async function checkHealth(ctx: AppContext): Promise<void> {
     .from(blobs)
     .where(and(eq(blobs.scanStatus, 'infected'), inUse));
   for (const b of infected) found.push({ kind: 'virus', subject: b.id });
+  const backups = await currentBackups(ctx);
+  for (const s of backups.sources) {
+    if (s.failed) found.push({ kind: 'backup-failed', subject: s.name });
+  }
+  if (backups.overdue) found.push({ kind: 'backup-overdue', subject: '' });
 
   const key = (a: { kind: AlertKind; subject: string }) => `${a.kind}/${a.subject}`;
   const still = new Set(found.map(key));

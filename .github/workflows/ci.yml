@@ -172,9 +172,12 @@ jobs:
           mkdir "$RUNNER_TEMP/backup-disk"
           sudo mount -t tmpfs -o "size=256m,uid=$(id -u)" tmpfs "$RUNNER_TEMP/backup-disk"
           ./scripts/backup.sh
+          # What Admin → Overview → Health says about it.
+          jq -e '.covers == "everything"' "$STORAGE_ROOT/cache/backup/restic.ok.json"
           sudo umount "$RUNNER_TEMP/backup-disk"
           if ./scripts/backup.sh; then echo "backed up into the empty mount point" >&2; exit 1; fi
           [[ -z "$(ls -A "$RUNNER_TEMP/backup-disk")" ]]
+          jq -e '.problem != ""' "$STORAGE_ROOT/cache/backup/restic.failed.json"
           # A second, empty disk in its place (two disks taking turns) gets a repository of its own.
           sudo mount -t tmpfs -o "size=256m,uid=$(id -u)" tmpfs "$RUNNER_TEMP/backup-disk"
           ./scripts/backup.sh

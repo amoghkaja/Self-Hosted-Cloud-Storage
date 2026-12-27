@@ -523,4 +523,15 @@ describe('Admin → Overview → Health', () => {
     ]);
     await stat(f.file);
   });
+
+  it('counts a file with copies once, and lists each name of it once', async () => {
+    const f = await put(undefined, 'a.bin');
+    const folder = (await admin.post('/folders', { parentId: root, name: 'more' })).body.id;
+    expect((await admin.post(`/nodes/${f.id}/copy`, { parentId: folder })).status).toBe(200);
+    await flip(f.file);
+    await night();
+    const { files } = await health();
+    expect(files.damagedCount).toBe(1);
+    expect(files.damaged.map((d) => d.name)).toEqual(['a.bin']);
+  });
 });

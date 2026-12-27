@@ -8,6 +8,8 @@ export const AlertKind = z.enum([
   'disk-offline',
   'disk-unreadable',
   'disk-full',
+  'backup-failed',
+  'backup-overdue',
 ]);
 export type AlertKind = z.infer<typeof AlertKind>;
 
@@ -17,6 +19,26 @@ export type AlertKind = z.infer<typeof AlertKind>;
  */
 export const FileProblem = z.enum(['changed', 'unreadable', 'missing']);
 export type FileProblem = z.infer<typeof FileProblem>;
+
+/** What backups last said about themselves (scripts/backup-report.sh). */
+export const BackupHealth = z.object({
+  /** The last one that worked, and whether it had the files too or only the database. */
+  lastAt: IsoDate.nullable(),
+  covers: z.enum(['everything', 'database']).nullable(),
+  /** It's longer ago than `warnDays` (Settings.backupWarnDays). */
+  overdue: z.boolean(),
+  warnDays: z.number().int(),
+  sources: z.array(
+    z.object({
+      name: z.string(),
+      covers: z.enum(['everything', 'database']),
+      okAt: IsoDate.nullable(),
+      /** Its last run, if that failed and no other backup has made up for it since. */
+      failed: z.object({ at: IsoDate, problem: z.string().nullable() }).nullable(),
+    }),
+  ),
+});
+export type BackupHealth = z.infer<typeof BackupHealth>;
 
 /** Admin → Overview → Health. */
 export const HealthStatus = z.object({
@@ -31,6 +53,8 @@ export const HealthStatus = z.object({
     everyDays: z.number().int(),
     lastRunAt: IsoDate.nullable(),
     /** Files people have now that aren't what was uploaded (the first 100). */
+    /** Of files people have; `damaged` lists the first hundred, by name and owner. */
+    damagedCount: z.number().int(),
     damaged: z.array(
       z.object({
         blobId: Id,
@@ -43,6 +67,7 @@ export const HealthStatus = z.object({
       }),
     ),
   }),
+  backups: BackupHealth,
   disks: z.array(
     z.object({
       id: Id,

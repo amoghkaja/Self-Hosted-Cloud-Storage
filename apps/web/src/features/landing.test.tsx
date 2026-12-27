@@ -47,6 +47,7 @@ const overview = (volumes: Volume[]): AdminOverview => ({
     defaultQuotaBytes: 50 * GB,
     allowedEmailDomains: [],
     virusScan: true,
+    backupWarnDays: 3,
   },
   totals: {
     diskTotalBytes: 1100 * GB,

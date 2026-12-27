@@ -49,19 +49,20 @@ env_line() {
 }
 
 # cache/updates under STORAGE_ROOT is shared with the app: update.sh leaves the update status there
-# for it, and it leaves requests from Admin → Overview. The app (and the worker) run as this same
-# user and can swap any name in it at any moment, so the two helpers below never follow a link
-# there and only ever write new files, renamed into place.
+# for it, and it leaves requests from Admin → Overview. So is cache/backup, where backups say how
+# they went. The app (and the worker) run as this same user and can swap any name in them at any
+# moment, so the two helpers below never follow a link there and only ever write new files, renamed
+# into place.
 
-# Enters that folder ($1 is STORAGE_ROOT), making it if needed, but only the real one: cache/ is
-# the app's mount point and can't be swapped, while cache/updates can become a link at any time.
-# Not as root, which would make the folder the app can't write to.
+# Enters such a folder ($1 is STORAGE_ROOT, $2 its name), making it if needed, but only the real
+# one: cache/ is the app's mount point and can't be swapped, while the folders in it can become a
+# link at any time. Not as root, which would make the folder the app can't write to.
 enter_shared() {
   local cache
   cd -P "$1/cache" 2>/dev/null || return 1
   cache=$PWD
-  [[ -e updates || -L updates ]] || (( EUID == 0 )) || mkdir updates 2>/dev/null || true
-  cd -P updates 2>/dev/null && [[ "$PWD" == "$cache/updates" ]]
+  [[ -e "$2" || -L "$2" ]] || (( EUID == 0 )) || (umask 022; mkdir "$2") 2>/dev/null || true
+  cd -P "$2" 2>/dev/null && [[ "$PWD" == "$cache/$2" ]]
 }
 
 # Writes stdin to file $1 in the current folder as a new file (noclobber creates it with O_EXCL,

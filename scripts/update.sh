@@ -91,7 +91,7 @@ save_state() {
   fi
 }
 # Runs a command in cache/updates (enter_shared, lib.sh), in a subshell of its own.
-in_shared() ( enter_shared "$STORAGE_ROOT" && "$@" )
+in_shared() ( enter_shared "$STORAGE_ROOT" updates && "$@" )
 # A JSON string for status.json: the value if it matches REGEX (by default a version, a time or a
 # word), else null. Nothing is escaped, so nothing else gets through: some values come from the
 # app's container (the running version).

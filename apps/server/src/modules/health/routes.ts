@@ -6,9 +6,11 @@ import { blobs, nodes, storageVolumes, users } from '../../db/schema';
 import { CHECK_EVERY_DAYS } from '../../jobs/verify';
 import { notFound } from '../../lib/errors';
 import {
+  currentBackups,
   diskHealth,
   FILE_CHECK_KEY,
   type FileCheckRun,
+  inUse,
   isSettled,
   openAlerts,
 } from '../../lib/health';
@@ -36,11 +38,14 @@ export const healthRoutes: FastifyPluginAsyncZod = async (app) => {
       .select({
         total: sql<number>`count(*)::int`,
         unchecked: sql<number>`(count(*) FILTER (WHERE ${blobs.verifiedAt} IS NULL))::int`,
+        damaged: sql<number>`(count(*) FILTER (WHERE ${blobs.damage} IS NOT NULL AND ${inUse}))::int`,
       })
       .from(blobs);
     const damaged = await db
-      .select({
-        blob: blobs,
+      .selectDistinct({
+        id: blobs.id,
+        damage: blobs.damage,
+        verifiedAt: blobs.verifiedAt,
         name: nodes.name,
         owner: users.displayName,
         disk: storageVolumes.path,
@@ -59,15 +64,17 @@ export const healthRoutes: FastifyPluginAsyncZod = async (app) => {
         unchecked: totals?.unchecked ?? 0,
         everyDays: CHECK_EVERY_DAYS,
         lastRunAt: (await ctx.settings.getRaw<FileCheckRun>(FILE_CHECK_KEY))?.at ?? null,
+        damagedCount: totals?.damaged ?? 0,
         damaged: damaged.map((d) => ({
-          blobId: d.blob.id,
+          blobId: d.id,
           name: d.name,
           owner: d.owner,
-          problem: d.blob.damage!,
-          place: path.relative(ctx.config.volumesRoot, ctx.volumes.blobPath(d.disk, d.blob.id)),
-          checkedAt: toIsoOrNull(d.blob.verifiedAt),
+          problem: d.damage!,
+          place: path.relative(ctx.config.volumesRoot, ctx.volumes.blobPath(d.disk, d.id)),
+          checkedAt: toIsoOrNull(d.verifiedAt),
         })),
       },
+      backups: await currentBackups(ctx),
       disks: await diskHealth(ctx, open),
     };
   });

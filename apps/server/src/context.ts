@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { sql } from 'drizzle-orm';
 import pino, { type Logger } from 'pino';
 import type { Config } from './config';
@@ -79,6 +80,8 @@ export async function createContext(
 
   await mkdir(config.volumesRoot, { recursive: true });
   await mkdir(config.cacheDir, { recursive: true });
+  // For backup-report.sh, which doesn't make it when run as root (by root's cron, say).
+  await mkdir(path.join(config.cacheDir, 'backup'), { recursive: true }).catch(() => {});
   const volumes = new VolumeManager(db, config.volumesRoot, log);
   if (opts.role !== 'cli') await volumes.ensureDefaultVolume();
 

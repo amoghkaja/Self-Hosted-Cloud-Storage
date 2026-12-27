@@ -37,10 +37,10 @@ const PROBLEM: Record<FileProblem, string> = {
 
 function Files({ files }: { files: HealthStatus['files'] }) {
   const again = useCheckFileAgain();
-  const { damaged, total, unchecked, lastRunAt, everyDays } = files;
+  const { damaged, damagedCount, total, unchecked, lastRunAt, everyDays } = files;
   if (damaged.length > 0) {
     return (
-      <Row state="bad" title={`${count(damaged.length, 'damaged file')}`}>
+      <Row state="bad" title={count(damagedCount, 'damaged file')}>
         <p>
           Put a good copy back from your backup, or have the owner upload the file again. The
           backups guide says how.
@@ -123,7 +123,58 @@ function Disks({ disks }: { disks: HealthStatus['disks'] }) {
   );
 }
 
-/** Admin → Overview: whether the files and disks are all right. */
+const Command = ({ children }: { children: string }) => (
+  <code className="font-mono text-[13px] break-all">{children}</code>
+);
+
+function Backups({ backups }: { backups: HealthStatus['backups'] }) {
+  const { sources, lastAt, covers, overdue, warnDays } = backups;
+  if (sources.length === 0) {
+    return (
+      <Row state="unknown" title="No backup has reported yet">
+        To set one up, run <Command>./scripts/backup-setup.sh</Command> on the server. If you back
+        it up with something else, that can report here with{' '}
+        <Command>./scripts/backup-report.sh</Command>.
+      </Row>
+    );
+  }
+  const failed = sources.filter((s) => s.failed);
+  const title =
+    failed.length > 0
+      ? "A backup didn't work"
+      : overdue
+        ? `No backup for more than ${count(warnDays, 'day')}`
+        : covers === 'database'
+          ? 'Only the database is backed up, not the files'
+          : 'Backed up';
+  return (
+    <Row
+      state={failed.length > 0 || overdue || covers !== 'everything' ? 'bad' : 'good'}
+      title={title}
+    >
+      {failed.map((s) => (
+        <p key={s.name}>
+          <span className="font-medium text-text">{s.name}</span>, {formatRelative(s.failed!.at)}:{' '}
+          {s.failed!.problem ?? 'no reason given'}.
+        </p>
+      ))}
+      <p>
+        {lastAt
+          ? `Last one that worked: ${formatRelative(lastAt)}${covers === 'everything' ? ', files and database' : ', the database only'}.`
+          : 'None has worked so far.'}
+      </p>
+      {sources.length > 1 && (
+        <p>
+          {sources
+            .map((s) => `${s.name}: ${s.okAt ? formatRelative(s.okAt) : 'none yet'}`)
+            .join(', ')}
+        </p>
+      )}
+    </Row>
+  );
+}
+
+/** Admin → Overview: whether the files, backups and disks are all right. */
 export function HealthCard() {
   const q = useAdminHealth();
   return (
@@ -133,6 +184,7 @@ export function HealthCard() {
         {(h) => (
           <ul className="divide-y divide-border">
             <Files files={h.files} />
+            <Backups backups={h.backups} />
             <Disks disks={h.disks} />
           </ul>
         )}

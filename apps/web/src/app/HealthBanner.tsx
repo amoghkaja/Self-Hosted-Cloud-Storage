@@ -11,9 +11,9 @@ import { usePref } from '../lib/storage';
  */
 export function HealthBanner() {
   const alerts = useAdminHealth().data?.alerts ?? [];
-  const [dismissed, setDismissed] = usePref<string[]>('health-notice-dismissed', []);
-  const id = (a: (typeof alerts)[number]) => `${a.kind}:${a.latestAt}`;
-  const shown = alerts.filter((a) => !dismissed.includes(id(a)));
+  /** Per kind, when the newest problem that was dismissed began. */
+  const [dismissed, setDismissed] = usePref<Record<string, string>>('health-notice-dismissed', {});
+  const shown = alerts.filter((a) => a.latestAt > (dismissed[a.kind] ?? ''));
   if (shown.length === 0) return null;
   return (
     <section
@@ -31,7 +31,12 @@ export function HealthBanner() {
         label="Dismiss"
         icon={<X />}
         size="sm"
-        onClick={() => setDismissed(alerts.map(id))}
+        onClick={() =>
+          setDismissed({
+            ...dismissed,
+            ...Object.fromEntries(shown.map((a) => [a.kind, a.latestAt])),
+          })
+        }
       />
     </section>
   );
