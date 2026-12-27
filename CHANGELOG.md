@@ -8,6 +8,8 @@ to do yourself when updating is listed under **Before you update**.
 
 ## Unreleased
 
+## v0.10.0 (2026-12-27)
+
 ### New
 
 - **Files are checked for damage:** every night, part of the stored files is read again and compared
