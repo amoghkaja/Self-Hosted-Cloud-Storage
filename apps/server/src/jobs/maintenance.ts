@@ -19,6 +19,7 @@ import {
   type VolumeRow,
 } from '../db/schema';
 import { audit } from '../lib/audit';
+import { reportDamage } from '../lib/health';
 import { DAY_MS } from '../lib/time';
 import { purgeTrashRoots, QUOTA_LOCK } from '../modules/files/tree';
 import { deleteExpiredOfficeSessions } from '../modules/office/editor';
@@ -27,18 +28,37 @@ import { releaseUpload } from '../modules/uploads/service';
 const STALE_TMP_MS = 2 * DAY_MS;
 export const AUDIT_RETENTION_DAYS = 365;
 
-export async function sha256File(file: string): Promise<string> {
+/** Passes a file's bytes on, no faster than it wants them read. */
+export type Pace = (chunks: AsyncIterable<Buffer>) => AsyncGenerator<Buffer>;
+
+async function sha256File(file: string, pace?: Pace): Promise<string> {
   const hash = createHash('sha256');
-  await pipeline(createReadStream(file), hash);
+  const input = createReadStream(file);
+  await (pace ? pipeline(input, pace, hash) : pipeline(input, hash));
   return hash.digest('hex');
 }
 
-/** Records a blob's checksum (used for integrity checks and verified volume moves). */
+/** A stored file's checksum, or null when it isn't as big as what was uploaded. */
+export async function checksum(blob: BlobRow, file: string, pace?: Pace): Promise<string | null> {
+  const sha256 = await sha256File(file, pace);
+  return (await stat(file)).size === blob.size ? sha256 : null;
+}
+
+/**
+ * Records a blob's checksum (used for integrity checks and verified volume moves). A damaged file
+ * gets none, or its bytes would count as the right ones from then on. The hourly recovery keeps
+ * asking, so it gets one once it's whole again.
+ */
 export async function hashBlob(ctx: AppContext, blobId: string): Promise<void> {
   const [blob] = await ctx.db.select().from(blobs).where(eq(blobs.id, blobId));
-  if (!blob || blob.sha256) return;
-  const digest = await ctx.volumes.withBlobFile(blob, sha256File);
-  await ctx.db.update(blobs).set({ sha256: digest }).where(eq(blobs.id, blobId));
+  if (!blob || blob.sha256 || blob.damage) return;
+  const sha256 = await ctx.volumes.withBlobFile(blob, (file) => checksum(blob, file));
+  if (sha256) {
+    await ctx.db.update(blobs).set({ sha256 }).where(eq(blobs.id, blobId));
+  } else {
+    ctx.log.error({ blobId, found: 'changed' }, 'a stored file is damaged');
+    await markChanged(ctx, blob);
+  }
 }
 
 /** Permanently deletes trash older than the retention window. */
@@ -270,6 +290,8 @@ export async function drainVolume(ctx: AppContext, volumeId: string): Promise<vo
 
 /** The file itself can't be moved now, whichever disk it goes to. */
 class UnreadableFile extends Error {}
+/** Its bytes aren't the ones that were stored. */
+class ChangedFile extends UnreadableFile {}
 /** The other disk didn't take the file. */
 class NotWritten extends Error {}
 
@@ -337,11 +359,22 @@ async function moveBlob(ctx: AppContext, blob: BlobRow, from: VolumeRow): Promis
     // Deleted while it was being copied: nothing went wrong.
     if ((await ctx.volumes.currentVolume(blob.id)) === blob.volumeId) {
       if (target) await removeOtherCopies(ctx, blob.id, target).catch(() => {});
+      // The nightly check reads it again, and takes this back if it was a misreading.
+      if (err instanceof ChangedFile) await markChanged(ctx, blob).catch(() => {});
       throw err;
     }
   }
   // Should this fail, the hourly recovery tries again.
   if (target) await removeOtherCopies(ctx, blob.id, target).catch(() => {});
+}
+
+async function markChanged(ctx: AppContext, blob: BlobRow): Promise<void> {
+  const [marked] = await ctx.db
+    .update(blobs)
+    .set({ damage: 'changed' })
+    .where(and(eq(blobs.id, blob.id), isNull(blobs.damage)))
+    .returning({ id: blobs.id });
+  if (marked) await reportDamage(ctx, blob.id, 'changed');
 }
 
 /** Points the blob at its checked copy on `target`, unless things have changed meanwhile. */
@@ -352,7 +385,7 @@ async function recordMove(
   target: VolumeRow,
   copy: { size: number; sha256: string; firstHash: string },
 ): Promise<void> {
-  await ctx.db.transaction(async (tx) => {
+  const newlyDamaged = await ctx.db.transaction(async (tx) => {
     const [to] = await tx
       .select({ status: storageVolumes.status, landing: storageVolumes.landing })
       .from(storageVolumes)
@@ -360,17 +393,20 @@ async function recordMove(
       .for('share');
     // Paused, or being emptied (even retired) since it was picked: no file may end up there any
     // more. The next round picks another disk.
-    if (to?.status !== 'active' || to.landing) return;
+    if (to?.status !== 'active' || to.landing) return false;
     const [now] = await tx
-      .select({ volumeId: blobs.volumeId, sha256: blobs.sha256 })
+      .select({ volumeId: blobs.volumeId, sha256: blobs.sha256, damage: blobs.damage })
       .from(blobs)
       .where(eq(blobs.id, blob.id));
-    if (now?.volumeId !== blob.volumeId) return; // deleted meanwhile
-    const sha256 = now.sha256 ?? copy.firstHash;
-    if (copy.size !== blob.size || copy.sha256 !== sha256) {
+    if (now?.volumeId !== blob.volumeId) return false; // deleted meanwhile
+    const whole = copy.size === blob.size;
+    // Not that of a file cut short: a good copy put back later wouldn't match it.
+    const sha256 = now.sha256 ?? (whole ? copy.firstHash : null);
+    const changed = !whole || copy.sha256 !== sha256;
+    if (changed) {
       // It stays: the disk may have misread it just this once. From a disk being given up it goes
       // along as it is, since nothing better will come.
-      if (from.status !== 'draining') throw new UnreadableFile('source checksum mismatch');
+      if (from.status !== 'draining') throw new ChangedFile('source checksum mismatch');
       ctx.log.error(
         { blobId: blob.id },
         'source checksum mismatch: file was corrupted on disk before the move',
@@ -384,9 +420,16 @@ async function recordMove(
     }
     await tx
       .update(blobs)
-      .set({ volumeId: target.id, movedFrom: blob.volumeId, sha256 })
+      .set({
+        volumeId: target.id,
+        movedFrom: blob.volumeId,
+        sha256,
+        damage: changed ? 'changed' : null,
+      })
       .where(and(eq(blobs.id, blob.id), eq(blobs.volumeId, blob.volumeId)));
+    return changed && now.damage !== 'changed';
   });
+  if (newlyDamaged) await reportDamage(ctx, blob.id, 'changed');
 }
 
 /** Puts a checked copy of the file in its place on `target`, where nothing points at it yet. */
@@ -461,7 +504,7 @@ async function removeOtherCopies(
 }
 
 /** Whether the file isn't there, as opposed to a disk that has trouble reading it. */
-const isMissing = (file: string) =>
+export const isMissing = (file: string) =>
   stat(file).then(
     () => false,
     (err: NodeJS.ErrnoException) => err.code === 'ENOENT' || err.code === 'ENOTDIR',
@@ -472,7 +515,7 @@ const isMissing = (file: string) =>
  * database backup that was restored: the file has moved since. (A blob's place only ever holds a
  * whole file, see copyFile.)
  */
-async function findMoved(ctx: AppContext, blob: BlobRow): Promise<boolean> {
+export async function findMoved(ctx: AppContext, blob: BlobRow): Promise<boolean> {
   const others = await ctx.db
     .select()
     .from(storageVolumes)

@@ -16,6 +16,9 @@ export const JOBS = {
   purgeVersions: 'purge-versions',
   mediaInfo: 'media-info',
   extractText: 'extract-text',
+  verifyFiles: 'verify-files',
+  verifyFile: 'verify-file',
+  checkHealth: 'check-health',
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 
@@ -35,6 +38,9 @@ export interface JobPayloads {
   'purge-versions': Record<string, never>;
   'media-info': { blobId: string };
   'extract-text': { blobId: string };
+  'verify-files': Record<string, never>;
+  'verify-file': { blobId: string };
+  'check-health': Record<string, never>;
 }
 
 export interface JobQueue {
@@ -57,6 +63,7 @@ const POLICY: Partial<Record<JobName, 'short' | 'exclusive'>> = {
   scan: 'short',
   'media-info': 'short',
   'extract-text': 'short',
+  'verify-file': 'short',
   'drain-volume': 'exclusive',
   'move-landed': 'short',
 };
@@ -92,9 +99,10 @@ export class PgBossQueue implements JobQueue {
               ? 1
               : 3,
           retryBackoff: true,
-          // Moves can be of whole disks; a long film takes a while to convert.
+          // Moves can be of whole disks; a long film takes a while to convert. The nightly check
+          // finishes the file it is on, however big.
           expireInSeconds:
-            name === JOBS.drainVolume || name === JOBS.moveLanded
+            name === JOBS.drainVolume || name === JOBS.moveLanded || name === JOBS.verifyFiles
               ? 24 * 3600
               : name === JOBS.videoStream
                 ? 6 * 3600

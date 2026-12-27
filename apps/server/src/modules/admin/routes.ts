@@ -44,6 +44,7 @@ import { clamdVersion } from '../../lib/clamav';
 import { randomToken, sha256 } from '../../lib/crypto';
 import { toAdminUser } from '../../lib/dto';
 import { AppError, badRequest, conflict, isUniqueViolation, notFound } from '../../lib/errors';
+import { diskProblem, fullDisks, openAlerts } from '../../lib/health';
 import { familySpace, volumeSpace } from '../../lib/space';
 import { DAY_MS, toIso } from '../../lib/time';
 import { requireAdmin } from '../../plugins/auth';
@@ -108,11 +109,13 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   app.get('/admin/overview', { schema: { response: { 200: AdminOverview } } }, async () => {
-    const [{ list: volumes, devs }, userList, settings] = await Promise.all([
+    const [{ list: volumes, devs }, userList, settings, open] = await Promise.all([
       volumeDtos(ctx),
       listAdminUsers(ctx),
       ctx.settings.get(),
+      openAlerts(ctx),
     ]);
+    const full = fullDisks(open);
 
     // Physical capacity: count each filesystem once, even if several volumes live on it.
     const seenDevs = new Set<number>();
@@ -122,7 +125,8 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
     const warnings: string[] = [];
     for (const v of volumes) {
       if (v.status === 'retired') continue;
-      if (!v.online) {
+      const problem = diskProblem(v, { full: full.has(v.id) });
+      if (problem === 'offline') {
         warnings.push(`Volume "${v.name}" is offline: ${v.statusMessage ?? 'unavailable'}`);
         continue;
       }
@@ -139,9 +143,9 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
         diskTotal += v.disk.totalBytes;
         diskFree += v.disk.freeBytes;
         reserve += Math.min(v.reserveBytes, v.disk.freeBytes);
-        if (v.disk.freeBytes < v.disk.totalBytes * 0.1) {
+        if (problem === 'full') {
           warnings.push(
-            `Volume "${v.name}" is over 90% full (${formatBytes(v.disk.freeBytes)} free).`,
+            `Volume "${v.name}" is almost full (${formatBytes(v.disk.freeBytes)} free).`,
           );
         }
       }

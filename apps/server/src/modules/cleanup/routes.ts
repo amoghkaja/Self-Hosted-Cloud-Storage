@@ -75,6 +75,7 @@ export const cleanupRoutes: FastifyPluginAsyncZod = async (app) => {
              (array_agg(n.id ORDER BY n.created_at, n.id))[1:${sql.raw(String(COPIES))}] AS ids
       FROM nodes n JOIN blobs b ON b.id = n.blob_id
       WHERE n.owner_id = ${user.id} AND n.type = 'file' AND n.deleted_at IS NULL AND n.size > 0
+        AND b.damage IS NULL -- or someone deletes the good copy of the two
       GROUP BY coalesce(b.sha256, b.id::text)
       HAVING count(*) > 1
       ORDER BY min(n.size) * (count(*) - 1) DESC

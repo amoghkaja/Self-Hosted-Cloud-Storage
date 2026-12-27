@@ -115,7 +115,8 @@ export function PrivacyPage() {
           <ul className={list}>
             <li>
               Only you, until you share something. Admins manage accounts and storage; the app
-              doesn't let them open your files.
+              doesn't let them open your files. They see the name of a file that has a virus or was
+              damaged on the disk, so that something can be done about it.
             </li>
             <li>
               People you share with, and anyone with a public link you made, until it expires or you

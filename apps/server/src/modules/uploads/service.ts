@@ -10,7 +10,7 @@ import {
   type UploadConflict,
   type UploadSession,
 } from '@familycloud/shared/all';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { AppContext } from '../../context';
 import type { Tx } from '../../db/client';
@@ -293,6 +293,8 @@ export async function instantUpload(
       and(
         eq(blobs.sha256, input.sha256),
         eq(blobs.size, input.size),
+        // Not one that has gone bad since: these bytes may be the good copy that replaces it.
+        isNull(blobs.damage),
         sql`${nodes.deletedAt} IS NULL`,
       ),
     )
@@ -328,7 +330,7 @@ export async function instantUpload(
       const [still] = await tx
         .select({ id: blobs.id })
         .from(blobs)
-        .where(eq(blobs.id, found.blobId))
+        .where(and(eq(blobs.id, found.blobId), isNull(blobs.damage)))
         .for('key share');
       // Throwing rolls back the reservation made above.
       if (!still) throw gone;

@@ -10,6 +10,7 @@ import {
   rename,
   rm,
   stat,
+  truncate,
   utimes,
   writeFile,
 } from 'node:fs/promises';
@@ -526,6 +527,30 @@ describe('moving on from the landing disk', () => {
       .from(auditLog)
       .where(and(eq(auditLog.action, 'blob.checksum_mismatch'), eq(auditLog.targetId, f.blob)));
     expect(mismatches).toHaveLength(1);
+  });
+
+  it('reports a damaged file once when it goes along from a disk being given up', async () => {
+    const worn = await addDisk('worn');
+    await set(card, { status: 'readonly' });
+    await set(disk, { status: 'readonly' });
+    const changed = await put();
+    await hashBlob(env.ctx, changed.blob);
+    await writeFile(at(worn, changed.blob), bytes(changed.data.length, 79));
+    // Cut short before its checksum was taken: the job that takes it has reported it already.
+    const cut = await put();
+    await truncate(at(worn, cut.blob), 1_000);
+    await hashBlob(env.ctx, cut.blob);
+    await set(disk, { status: 'active' });
+    expect(await logged(() => drain(worn))).toHaveLength(2);
+    for (const f of [changed, cut]) {
+      const reports = await env.ctx.db
+        .select()
+        .from(auditLog)
+        .where(and(eq(auditLog.action, 'file.damaged'), eq(auditLog.targetId, f.id)));
+      expect(reports).toHaveLength(1);
+      expect(await rowOf(f.blob)).toMatchObject({ volumeId: disk.id, damage: 'changed' });
+    }
+    expect((await rowOf(cut.blob))!.sha256).toBeNull();
   });
 
   it('with only a landing disk, files stay on it and it counts as the family’s room', async () => {

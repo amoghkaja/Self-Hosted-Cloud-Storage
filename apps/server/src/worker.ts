@@ -16,7 +16,9 @@ import { JOBS, type JobPayloads, type PgBossQueue } from './jobs/queue';
 import { queuePendingScans, scanBlob } from './jobs/scan';
 import { extractText } from './jobs/text';
 import { configureSharp, generateThumbnail } from './jobs/thumbnail';
+import { verifyFile, verifyFiles } from './jobs/verify';
 import { makeVideoStream } from './jobs/video';
+import { checkHealth } from './lib/health';
 import { purgeExpiredVersions } from './modules/versions/service';
 
 /**
@@ -116,7 +118,27 @@ async function main() {
     JOBS.purgeVersions,
     handle('purge-versions', () => purgeExpiredVersions(ctx)),
   );
+  await boss.work(
+    JOBS.verifyFiles,
+    handle('verify-files', async () => {
+      await verifyFiles(ctx);
+      await checkHealth(ctx);
+    }),
+  );
+  await boss.work(
+    JOBS.verifyFile,
+    handle('verify-file', async (d) => {
+      await verifyFile(ctx, d.blobId);
+      await checkHealth(ctx);
+    }),
+  );
+  await boss.work(
+    JOBS.checkHealth,
+    handle('check-health', () => checkHealth(ctx)),
+  );
 
+  await boss.schedule(JOBS.verifyFiles, '7 1 * * *');
+  await boss.schedule(JOBS.checkHealth, '*/10 * * * *');
   await boss.schedule(JOBS.purgeTrash, '17 3 * * *');
   await boss.schedule(JOBS.purgeVersions, '27 3 * * *');
   await boss.schedule(JOBS.reconcileUsage, '47 3 * * *');

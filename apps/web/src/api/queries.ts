@@ -15,6 +15,7 @@ import type {
   EditSession,
   FileNode,
   Freed,
+  HealthStatus,
   LoginResponse,
   Me,
   NodeDetail,
@@ -98,6 +99,7 @@ export const qk = {
   adminScanner: ['admin', 'scanner'] as const,
   adminUpdates: ['admin', 'updates'] as const,
   adminOffice: ['admin', 'office'] as const,
+  adminHealth: ['admin', 'health'] as const,
 };
 
 // ── session ─────────────────────────────────────────────────────────────────
@@ -706,6 +708,28 @@ export function useAdminOverview() {
     // Drains and uploads change numbers in the background; keep the dashboard fresh.
     refetchInterval: (q) =>
       q.state.data?.volumes.some((v) => v.status === 'draining') ? 5_000 : 60_000,
+  });
+}
+
+/** Damaged files, disks in trouble and the like, for admins. */
+export function useAdminHealth() {
+  return useQuery({
+    queryKey: qk.adminHealth,
+    queryFn: () => api<HealthStatus>('/admin/health'),
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+/** Has the server read a damaged file again, which takes it a few seconds (a big one longer). */
+export function useCheckFileAgain() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (blobId: string) => api(`/admin/health/files/${blobId}/check`, { json: {} }),
+    onSuccess: () => {
+      for (const seconds of [3, 10, 30]) {
+        setTimeout(() => void qc.invalidateQueries({ queryKey: qk.adminHealth }), seconds * 1000);
+      }
+    },
   });
 }
 

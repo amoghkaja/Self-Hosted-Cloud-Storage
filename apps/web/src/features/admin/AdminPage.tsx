@@ -54,6 +54,7 @@ import { usePageTitle } from '../../lib/usePageTitle';
 import { LinkBox } from '../sharing/LinkActions';
 import { BrandingCard } from './BrandingCard';
 import { ByteSizeInput } from './ByteSizeInput';
+import { HealthCard } from './HealthCard';
 import { OfficeCard } from './OfficeCard';
 import { AllocateDialog, DiskBreakdown, FamilyBreakdown } from './StorageOverview';
 import { UpdatesCard } from './UpdatesCard';
@@ -105,6 +106,7 @@ function Overview() {
   const [allocating, setAllocating] = useState(false);
   return (
     <div className="flex flex-col gap-4">
+      <HealthCard />
       <QueryState query={q} loading={<Skeleton className="h-64" />}>
         {(d) => {
           const t = d.totals;

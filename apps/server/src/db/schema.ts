@@ -1,3 +1,4 @@
+import type { AlertKind } from '@familycloud/shared/all';
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
@@ -61,6 +62,8 @@ export const streamStatus = pgEnum('stream_status', [
   'original',
   'failed',
 ]);
+/** What reading a stored file again found: not the bytes that were stored, no bytes, or no file. */
+export const blobDamage = pgEnum('blob_damage', ['changed', 'unreadable', 'missing']);
 export const uploadStatus = pgEnum('upload_status', [
   'uploading',
   'finalizing',
@@ -217,10 +220,16 @@ export const blobs = pgTable(
     longitude: doublePrecision('longitude'),
     /** Documents: whether their words have been read for search yet (see blobTexts). */
     textStatus: streamStatus('text_status').notNull().default('none'),
+    /** When the stored file was last read again and compared with its checksum (see jobs/verify). */
+    verifiedAt: ts('verified_at'),
+    /** Set while the stored file isn't what was uploaded. Such a blob is never reused. */
+    damage: blobDamage('damage'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [
     index('blobs_volume_idx').on(t.volumeId),
+    index('blobs_verified_idx').on(t.verifiedAt.asc().nullsFirst(), t.id),
+    index('blobs_damage_idx').on(t.damage).where(sql`${t.damage} IS NOT NULL`),
     index('blobs_moved_from_idx').on(t.movedFrom).where(sql`${t.movedFrom} IS NOT NULL`),
     // The hourly sweep and the admin page look only at what still waits or was caught.
     index('blobs_scan_idx').on(t.scanStatus).where(sql`${t.scanStatus} IN ('pending', 'infected')`),
@@ -663,6 +672,22 @@ export const auditLog = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [index('audit_log_created_idx').on(t.createdAt)],
+);
+
+/**
+ * Problems an admin should know about, from when one starts until it's solved. `subject` says
+ * which file, disk or backup it is about: each has at most one open alert of a kind.
+ */
+export const alerts = pgTable(
+  'alerts',
+  {
+    id: id(),
+    kind: text('kind').$type<AlertKind>().notNull(),
+    subject: text('subject').notNull(),
+    openedAt: ts('opened_at').notNull().defaultNow(),
+    resolvedAt: ts('resolved_at'),
+  },
+  (t) => [uniqueIndex('alerts_open_key').on(t.kind, t.subject).where(sql`${t.resolvedAt} IS NULL`)],
 );
 
 export type UserRow = typeof users.$inferSelect;

@@ -90,6 +90,18 @@ docker compose up -d
 
 **Also restore the old `SECRET_KEY`** from your previous `deploy/.env` (keep a copy of that file in your password manager). With a different key, two-factor codes stop working (an admin has to turn two-factor off for each person with `docker compose exec app node dist/cli.js reset-totp --email …`, and they set it up again), and the addresses of existing share links can't be shown again. Files, accounts and sign-ins are unaffected.
 
+## One damaged file
+
+When **Admin → Overview → Health** lists a damaged file, it shows where the file is, such as `disk1/blobs/ab/cd/<id>`. That's its place below `/srv/familycloud/volumes/`, on the server and in the backup. With restic (and its settings in your shell, as above):
+
+```bash
+PLACE=disk1/blobs/ab/cd/<id>       # copied from Health
+restic restore latest --target /tmp/restore --include "/srv/familycloud/volumes/$PLACE"
+cp "/tmp/restore/srv/familycloud/volumes/$PLACE" "/srv/familycloud/volumes/$PLACE"
+```
+
+Then click **Check again** in Health: the file is read once more, and leaves the list if it's the one that was uploaded. If it stays, that backup already had the damaged one: take an older snapshot (`restic snapshots` lists them) in place of `latest`.
+
 ## Moving to new hardware
 
 For example, moving from a desktop to a low-power mini PC:

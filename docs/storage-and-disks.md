@@ -85,6 +85,19 @@ Everything stays available the whole time. Downloads that are already running ke
 
 The move is refused up front if the other disks don't have room. If it's interrupted (restart, power cut), it resumes automatically. Files that couldn't be read are skipped and listed in the worker log; the disk isn't retired until they're resolved.
 
+## Checking files for damage
+
+Disks can lose or change a few bytes without saying so. Every night, Family Cloud reads part of the stored files again and compares each with the checksum taken when it was uploaded, so every file is looked at about once a month (a very large collection takes longer: it reads at most about 70 GB a night, gently, so the disk stays usable).
+
+**Admin → Overview → Health** shows the result, and admins see a note at the top of every page when a file is damaged or a disk is offline, can't be read or is almost full. The check only reads: it never changes or deletes a file. A damaged file can still be opened, as far as that goes, and is read again every night, so the note goes away by itself if the disk only misread it.
+
+What to do about a damaged file:
+
+- **Upload it again** from the phone or computer it came from, choosing **Replace**. The good copy is stored on its own, never as a link to the damaged one.
+- Or **put it back from your backup**: see [One damaged file](backup-restore.md#one-damaged-file).
+
+More than one damaged file, or a disk that "can't be read", often means the disk or its cable is failing. Check that your backup is up to date first, then move everything to another disk (above).
+
 ## The database and thumbnails
 
 - The database lives in `/srv/familycloud/db`. It's small (megabytes to a few GB) but **precious**: without it the file blobs have no names or folders. Back it up; see [backup-restore.md](backup-restore.md).

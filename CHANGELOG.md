@@ -8,6 +8,20 @@ to do yourself when updating is listed under **Before you update**.
 
 ## Unreleased
 
+### New
+
+- **Files are checked for damage:** every night, part of the stored files is read again and compared
+  with what was uploaded, so each is looked at about once a month. **Admin → Overview → Health**
+  shows the result and how the disks are doing, and admins see a note on every page when a file is
+  damaged or a disk is offline, can't be read or is almost full. It only reads, slowly, and never
+  changes a file. What to do about a damaged one:
+  [docs/storage-and-disks.md](docs/storage-and-disks.md#checking-files-for-damage).
+
+### Fixed
+
+- **Uploading a file again** after the stored one was damaged now stores the good copy. Before, it
+  quietly pointed at the damaged one, because they have the same checksum.
+
 ## v0.9.1 (2026-12-25)
 
 ### Improved

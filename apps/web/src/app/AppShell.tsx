@@ -22,6 +22,7 @@ import { InterruptedUploads } from '../features/uploads/InterruptedUploads';
 import { UploadPanel } from '../features/uploads/UploadPanel';
 import { cn } from '../lib/cn';
 import type { ShellContext } from './guards';
+import { HealthBanner } from './HealthBanner';
 import { Logo, LogoMark } from './Logo';
 import { PasskeyNudge } from './PasskeyNudge';
 import { uploadManager } from './providers';
@@ -244,6 +245,7 @@ export function AppShell({ me }: { me: Me }) {
         </header>
         <InterruptedUploads />
         <PasskeyNudge />
+        {me.role === 'admin' && <HealthBanner />}
         {me.role === 'admin' && <UpdateBanner />}
         {me.role === 'admin' && !me.totpEnabled && (
           <section
