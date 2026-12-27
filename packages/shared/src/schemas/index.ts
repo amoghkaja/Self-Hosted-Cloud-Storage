@@ -7,5 +7,6 @@ export * from './files';
 export * from './health';
 export * from './office';
 export * from './photos';
+export * from './push';
 export * from './sharing';
 export * from './updates';

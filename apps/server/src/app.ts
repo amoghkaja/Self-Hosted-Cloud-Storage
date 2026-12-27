@@ -24,6 +24,7 @@ import { fileRoutes } from './modules/files/routes';
 import { healthRoutes } from './modules/health/routes';
 import { officeRoutes } from './modules/office/routes';
 import { photoRoutes } from './modules/photos/routes';
+import { pushRoutes } from './modules/push/routes';
 import { linkRoutes } from './modules/sharing/links';
 import { requestRoutes } from './modules/sharing/requests';
 import { sharingRoutes } from './modules/sharing/routes';
@@ -111,6 +112,7 @@ export async function buildApp(
       await api.register(adminRoutes);
       await api.register(updateRoutes);
       await api.register(healthRoutes);
+      await api.register(pushRoutes);
       await api.register(photoRoutes);
       await api.register(brandingRoutes);
       await api.register(appPasswordRoutes);

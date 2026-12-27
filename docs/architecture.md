@@ -112,6 +112,7 @@ Older versions need **edit** access to see, download or restore (they may hold t
 | --- | --- |
 | `users` | Accounts, argon2id password hash, role, quota counters, encrypted TOTP secret, lockout state |
 | `sessions` | SHA-256 of session tokens; sliding (30 d) and absolute (90 d) expiry |
+| `push_subscriptions` | Browsers that get notifications: address and keys, one per session and gone with it |
 | `invites` | Hashed single-use invite tokens with role and quota |
 | `nodes` | Folder tree: owner, parent, name, blob, trash state (`deleted_at`, `trash_root_id`) |
 | `blobs` | Where bytes live: volume (and the one a move has yet to delete them from), size, SHA-256, thumbnail status, virus scan status, when it was last read again and what was wrong with it (`verified_at`, `damage`) |
@@ -159,6 +160,7 @@ pg-boss queues live in PostgreSQL (no Redis). Jobs are retried with backoff; rec
 | `verify-files` | Daily 01:07: reads stored files again and compares them with their SHA-256, those found damaged before first, then those not read for longest, each about every 30 days. At most 2 hours a night at 10 MB/s; the next night goes on from there. It only reads. Another size or checksum, an unreadable or a missing file is recorded in `blobs.damage`, unless the disk is offline, the file moved or was deleted meanwhile, or none of up to ten other files on that disk can be read either (then it's the disk) |
 | `verify-file` | Admin clicks "Check again" on a damaged file |
 | `check-health` | Every 10 min and after the file check: opens an alert for each new problem, closes the ones that are solved. How backups went it reads from `cache/backup`, where `scripts/backup-report.sh` leaves one small file per backup and result; like `cache/updates`, nothing in there is trusted |
+| `send-alerts` | After each health check, if any device has notifications on. Done by the **app**, since the worker can't reach the internet: sends one message about all alerts nobody was told about yet, and reminds devices whose sign-in is about to end |
 | `purge-trash` | Daily 03:17 (items older than the retention period) |
 | `purge-versions` | Daily 03:27 (older versions past their retention period) |
 | `reconcile-usage` | Daily 03:47 |

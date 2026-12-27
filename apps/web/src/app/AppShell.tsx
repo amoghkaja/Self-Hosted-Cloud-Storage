@@ -21,6 +21,7 @@ import { Avatar, DropdownMenu } from '../components/ui';
 import { InterruptedUploads } from '../features/uploads/InterruptedUploads';
 import { UploadPanel } from '../features/uploads/UploadPanel';
 import { cn } from '../lib/cn';
+import { useKeepPush } from '../lib/push';
 import type { ShellContext } from './guards';
 import { HealthBanner } from './HealthBanner';
 import { Logo, LogoMark } from './Logo';
@@ -176,6 +177,7 @@ function BackButton() {
 
 export function AppShell({ me }: { me: Me }) {
   const { pathname } = useLocation();
+  useKeepPush(me.id, me.role === 'admin');
   const detailPage = DETAIL_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const header = useRef<HTMLElement>(null);
   // Sticky bars below the header (page tabs) sit at its real height, which varies with the

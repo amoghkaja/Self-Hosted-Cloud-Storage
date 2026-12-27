@@ -1,6 +1,8 @@
 import { buildApp } from './app';
 import { loadConfig } from './config';
 import { createContext, ensureSetupToken } from './context';
+import { JOBS, type PgBossQueue } from './jobs/queue';
+import { sendAlerts } from './lib/push';
 import { createEditorProxy } from './modules/office/proxy';
 import { buildWopiApp } from './modules/office/wopi';
 
@@ -38,6 +40,19 @@ async function main() {
   process.on('SIGINT', () => void shutdown('SIGINT'));
 
   await app.listen({ host: config.host, port: config.port });
+  // The one job this process does itself: the worker can't reach the internet.
+  await (ctx.jobs as PgBossQueue).boss.work(
+    JOBS.sendAlerts,
+    { pollingIntervalSeconds: 30 },
+    async () => {
+      try {
+        await sendAlerts(ctx);
+      } catch (err) {
+        ctx.log.error({ err, job: JOBS.sendAlerts }, 'job failed');
+        throw err;
+      }
+    },
+  );
   if (config.office && wopi && editorProxy) {
     await wopi.listen({ host: config.host, port: config.office.wopiPort });
     await new Promise<void>((resolve, reject) => {

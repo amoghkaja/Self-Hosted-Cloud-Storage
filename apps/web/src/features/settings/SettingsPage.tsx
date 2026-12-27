@@ -54,6 +54,7 @@ import { passkeyError, passkeysSupported } from '../../lib/passkeys';
 import { type ThemeChoice, useTheme } from '../../lib/theme';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { ConfirmPasswordDialog } from './ConfirmPasswordDialog';
+import { Notifications } from './Notifications';
 
 function Section({
   id,
@@ -72,7 +73,7 @@ function Section({
     <section
       id={id}
       aria-labelledby={headingId}
-      className="rounded-2xl border border-border bg-surface p-5"
+      className="rounded-2xl border border-border bg-surface p-5 scroll-mt-[calc(var(--header-h,4rem)+1rem)]"
     >
       <h2 id={headingId} className="text-base font-semibold">
         {title}
@@ -985,6 +986,15 @@ export function SettingsPage() {
       <h1 className="text-xl font-semibold">Settings</h1>
       <ProfileSection me={me} />
       <AppearanceSection />
+      {me.role === 'admin' && (
+        <Section
+          id="notifications"
+          title="Notifications"
+          description="A message on this phone or computer when the server needs an admin: a damaged file, a virus, a disk in trouble, or backups that don't work."
+        >
+          <Notifications me={me} />
+        </Section>
+      )}
       <PasskeysSection />
       <DevicesSection />
       <TwoFactorSection me={me} />

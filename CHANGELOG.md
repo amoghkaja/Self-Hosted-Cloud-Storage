@@ -23,6 +23,12 @@ to do yourself when updating is listed under **Before you update**.
   any other backup can with `scripts/backup-report.sh`:
   [docs/backup-restore.md](docs/backup-restore.md#see-whether-backups-work).
 
+- **Notifications for admins:** a message on your phone or computer when a file is damaged, a virus
+  is found, a disk is in trouble, or backups don't work. Turn them on under **Settings →
+  Notifications**, on each device that should get them (iPhones and iPads need Family Cloud on the
+  home screen first). They come once per problem, say what kind it is but never a file's name, and
+  end when that device is signed out. Apple, Google, Microsoft or Mozilla deliver them, encrypted.
+
 ### Fixed
 
 - **Uploading a file again** after the stored one was damaged now stores the good copy. Before, it

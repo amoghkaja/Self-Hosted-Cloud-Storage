@@ -64,7 +64,7 @@ Schedule it nightly (`crontab -e`):
 
 ### See whether backups work
 
-**Admin → Overview → Health** shows when the last backup worked, whether it had the files too or only the database, and what went wrong if one failed. `backup.sh` reports there by itself. Admins see a note on every page when one fails, or when none has worked for 3 days (change that under **Admin → Settings**).
+**Admin → Overview → Health** shows when the last backup worked, whether it had the files too or only the database, and what went wrong if one failed. `backup.sh` reports there by itself. Admins see a note on every page (and get a [notification](storage-and-disks.md#checking-files-for-damage), if they turned those on) when one fails, or when none has worked for 3 days (change that under **Admin → Settings**).
 
 If you back up with something else, have it report too, also over SSH from another computer:
 

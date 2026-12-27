@@ -162,6 +162,13 @@
       "when": 1798329849449,
       "tag": "0022_health",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798330667355,
+      "tag": "0023_push",
+      "breakpoints": true
     }
   ]
 }

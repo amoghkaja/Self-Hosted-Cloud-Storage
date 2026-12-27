@@ -36,7 +36,7 @@ export function isUnstorableText(err: unknown): boolean {
   return code === '22021' || code === '22P05';
 }
 
-function findPgError(err: unknown): { code?: string; constraint_name?: string } | null {
+export function findPgError(err: unknown): { code?: string; constraint_name?: string } | null {
   let cur: unknown = err;
   for (let i = 0; i < 4 && cur && typeof cur === 'object'; i++) {
     const c = cur as { code?: unknown; cause?: unknown; constraint_name?: string };

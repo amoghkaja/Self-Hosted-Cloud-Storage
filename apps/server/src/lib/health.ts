@@ -1,7 +1,7 @@
 import type { AlertKind, FileProblem, VolumeStatus } from '@familycloud/shared/all';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { AppContext } from '../context';
-import { alerts, blobs, nodes, storageVolumes } from '../db/schema';
+import { alerts, blobs, nodes, pushSubscriptions, storageVolumes } from '../db/schema';
 import { audit } from './audit';
 import { backupHealth, readBackups } from './backups';
 import { DAY_MS } from './time';
@@ -42,6 +42,7 @@ export interface OpenAlert {
   kind: AlertKind;
   subject: string;
   openedAt: Date;
+  notifiedAt: Date | null;
 }
 
 export async function openAlerts(ctx: AppContext): Promise<OpenAlert[]> {
@@ -51,6 +52,7 @@ export async function openAlerts(ctx: AppContext): Promise<OpenAlert[]> {
       kind: alerts.kind,
       subject: alerts.subject,
       openedAt: alerts.openedAt,
+      notifiedAt: alerts.notifiedAt,
     })
     .from(alerts)
     .where(isNull(alerts.resolvedAt))
@@ -138,6 +140,13 @@ export async function checkHealth(ctx: AppContext): Promise<void> {
   await ctx.db
     .delete(alerts)
     .where(sql`${alerts.resolvedAt} < ${new Date(Date.now() - KEEP_RESOLVED_MS).toISOString()}`);
+
+  // The app sends them (lib/push), if there is anything to tell and anyone to tell it to.
+  const [device] = await ctx.db
+    .select({ id: pushSubscriptions.id })
+    .from(pushSubscriptions)
+    .limit(1);
+  if (device) await ctx.jobs.send('send-alerts', {});
 }
 
 /** For the security log, when a file is found damaged. */

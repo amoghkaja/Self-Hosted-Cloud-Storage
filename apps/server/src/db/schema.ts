@@ -685,9 +685,32 @@ export const alerts = pgTable(
     kind: text('kind').$type<AlertKind>().notNull(),
     subject: text('subject').notNull(),
     openedAt: ts('opened_at').notNull().defaultNow(),
+    /** When admins got a notification about it, if any of them has those turned on. */
+    notifiedAt: ts('notified_at'),
     resolvedAt: ts('resolved_at'),
   },
   (t) => [uniqueIndex('alerts_open_key').on(t.kind, t.subject).where(sql`${t.resolvedAt} IS NULL`)],
+);
+
+/** Browsers that get notifications, one per sign-in: signing out, anywhere, ends them. */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: id(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    /** When it was last told that its sign-in is about to end. */
+    remindedAt: ts('reminded_at'),
+  },
+  (t) => [
+    uniqueIndex('push_subscriptions_session_key').on(t.sessionId),
+    uniqueIndex('push_subscriptions_endpoint_key').on(t.endpoint),
+  ],
 );
 
 export type UserRow = typeof users.$inferSelect;

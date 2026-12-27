@@ -44,6 +44,8 @@ export const ErrorCode = {
   UPDATE_UNAVAILABLE: 'UPDATE_UNAVAILABLE',
   /** Editing in the browser is turned off, not set up, or the editor isn't answering. */
   OFFICE_UNAVAILABLE: 'OFFICE_UNAVAILABLE',
+  /** The browser's push service refused a notification, or couldn't be reached. */
+  PUSH_FAILED: 'PUSH_FAILED',
   INTERNAL: 'INTERNAL_ERROR',
 } as const;
 

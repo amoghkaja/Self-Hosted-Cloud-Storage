@@ -163,6 +163,11 @@ export function PrivacyPage() {
               To stay up to date, the server may ask GitHub, where Family Cloud is published,
               whether there's a new version. That sends nothing about you or your files.
             </li>
+            <li>
+              Admins can get notifications about the server on their own devices. Apple, Google,
+              Microsoft or Mozilla deliver them, depending on the browser. They're encrypted, so
+              those companies can't read them, and never name a person or a file.
+            </li>
           </ul>
         </Part>
 

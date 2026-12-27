@@ -100,6 +100,7 @@ export const qk = {
   adminUpdates: ['admin', 'updates'] as const,
   adminOffice: ['admin', 'office'] as const,
   adminHealth: ['admin', 'health'] as const,
+  push: ['push'] as const,
 };
 
 // ── session ─────────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 import { type FileProblem, formatBytes, type HealthStatus } from '@familycloud/shared';
 import { CheckCircle2, CircleDashed, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import { errorMessage } from '../../api/client';
 import { useAdminHealth, useCheckFileAgain } from '../../api/queries';
 import { Button, QueryState, Skeleton, toast } from '../../components/ui';
@@ -47,7 +48,10 @@ function Files({ files }: { files: HealthStatus['files'] }) {
         </p>
         <ul className="mt-2 flex flex-col gap-3 text-text">
           {damaged.map((f) => (
-            <li key={`${f.blobId}/${f.owner}/${f.name}`} className="flex flex-wrap gap-2">
+            <li
+              key={`${f.blobId}/${f.owner}/${f.name}`}
+              className="flex flex-wrap items-start gap-2"
+            >
               <span className="min-w-0 flex-1 basis-60 break-words">
                 <span className="font-medium">{f.name}</span> ({f.owner}) {PROBLEM[f.problem]}.
                 <code className="mt-0.5 block font-mono text-xs break-all text-muted">
@@ -189,6 +193,16 @@ export function HealthCard() {
           </ul>
         )}
       </QueryState>
+      <p className="mt-4 text-sm text-muted">
+        To hear about problems on your phone or computer, turn on{' '}
+        <Link
+          to="/settings#notifications"
+          className="font-medium text-accent underline-offset-2 hover:underline"
+        >
+          notifications
+        </Link>
+        .
+      </p>
     </section>
   );
 }

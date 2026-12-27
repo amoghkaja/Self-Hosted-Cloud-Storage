@@ -19,6 +19,7 @@ export const JOBS = {
   verifyFiles: 'verify-files',
   verifyFile: 'verify-file',
   checkHealth: 'check-health',
+  sendAlerts: 'send-alerts',
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 
@@ -41,6 +42,8 @@ export interface JobPayloads {
   'verify-files': Record<string, never>;
   'verify-file': { blobId: string };
   'check-health': Record<string, never>;
+  /** Done by the app: the worker can't reach the internet. */
+  'send-alerts': Record<string, never>;
 }
 
 export interface JobQueue {
@@ -66,6 +69,7 @@ const POLICY: Partial<Record<JobName, 'short' | 'exclusive'>> = {
   'verify-file': 'short',
   'drain-volume': 'exclusive',
   'move-landed': 'short',
+  'send-alerts': 'short',
 };
 
 function singletonKey(data: object): string | undefined {

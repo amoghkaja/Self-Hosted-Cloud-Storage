@@ -91,6 +91,8 @@ Disks can lose or change a few bytes without saying so. Every night, Family Clou
 
 **Admin → Overview → Health** shows the result, and admins see a note at the top of every page when a file is damaged or a disk is offline, can't be read or is almost full. The check only reads: it never changes or deletes a file. A damaged file can still be opened, as far as that goes, and is read again every night, so the note goes away by itself if the disk only misread it.
 
+To hear about it without opening the app, turn on **Settings → Notifications** on your phone or computer. That needs Family Cloud on an https address, and on an iPhone or iPad, on the home screen. Notifications end with the sign-in on that device (after 30 days without opening the app, or 90 days at most); it gets a reminder 3 days before, and signing in again brings them back.
+
 What to do about a damaged file:
 
 - **Upload it again** from the phone or computer it came from, choosing **Replace**. The good copy is stored on its own, never as a link to the damaged one.
