@@ -21,7 +21,7 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "typescript": "^7.1.2"
